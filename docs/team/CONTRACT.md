@@ -2,12 +2,12 @@
 
 [Phân việc](README.md) · [JSON Schema](contracts/schema.json) · [Ví dụ hợp lệ](contracts/examples.json) · [Ví dụ phải bị chặn](contracts/invalid.json)
 
-Áp dụng từ ngày 1. Tên của A, B, C, D ở [bảng phân công 2 ngày](README.md). Đây là đặc tả đích. Xem [phạm vi khung đã chạy](../../README.md#chạy-sau-khi-clone) trước khi tích hợp.
+Tên của A, B, C, D ở [bảng phân công](README.md). Đây là đặc tả đích. Xem [phạm vi khung đã chạy](../../README.md#chạy-sau-khi-clone) trước khi tích hợp.
 
-## 1. Chốt trong buổi đầu
+## 1. Thiết lập trước khi tích hợp
 
-- **Môi trường** · Python 3.11, Pydantic v2, LangGraph và SQLite. CLI tiếng Việt. A quản lý `pyproject.toml` và `uv.lock`. Cả nhóm dùng `uv sync --locked`. B và C báo thư viện cần thêm cho A trước lần khóa đầu.
-- **Model** · A cung cấp một adapter chung cho planner, soạn nháp và reviewer. Chạy giả lập bằng fixture khi phát triển. Đo bằng model thật nhóm có quyền dùng, chốt `MODEL_ID` và `EMBEDDING_MODEL_ID` trên máy đo ngày 1. Không trộn kết quả giả với thật. Lưu tên model và phiên bản cấu hình trong manifest.
+- **Môi trường** · Python 3.11, Pydantic v2, LangGraph và SQLite. CLI tiếng Việt. A quản lý `pyproject.toml` và `uv.lock`. Cả nhóm dùng `uv sync --locked`. B và C báo thư viện cần thêm cho A trước khi khóa mã đo.
+- **Model** · A cung cấp một adapter chung cho planner, soạn nháp và reviewer. Chạy giả lập bằng fixture khi phát triển. Đo bằng model thật nhóm có quyền dùng, chốt `MODEL_ID` và `EMBEDDING_MODEL_ID` trên máy đo khi làm A1, trước khi chạy thử E01. Không trộn kết quả giả với thật. Lưu tên model và phiên bản cấu hình trong manifest.
 - **Kiểu dữ liệu** · JSON UTF-8, khóa và tên hàm dùng `snake_case`, kiểu Pydantic dùng `PascalCase`. Cấm trường thừa. Thiếu thông tin hợp lệ dùng `null`. Điện thoại là chuỗi 10 chữ số giả, tiền là số nguyên VND, giờ ISO 8601 với múi giờ `+07:00`.
 - **Phạm vi tích hợp** · Các hàm nội bộ dưới đây là hàm Python đồng bộ. Chỉ `src/gomay/__main__.py` của A khởi tạo và nối các triển khai. Cổng MCP của C che chi tiết kết nối. Thay adapter nội bộ bằng MCP giữ nguyên hợp đồng.
 - **Đổi hợp đồng** · Người đề xuất cập nhật schema, ví dụ và test trong cùng PR. Người dùng đầu ra đó review trước khi gộp. A điều phối thay đổi dùng chung. Không tự đổi tên khóa ở một nhánh. Đổi phá tương thích cần phiên bản mới.
@@ -93,4 +93,4 @@ Khung đã chạy được test, `uv run --locked python -m gomay demo` và `uv 
 
 D ghi `runs/<batch>/manifest.json`, `summary.json` và `<case>/<trial>/<run_id>/{trace,audit}.jsonl`. Mỗi dòng chứa run, seq, thời gian, tác nhân, loại sự kiện, call và request liên quan. `details` cho tool lưu tên, tham số đã lọc, mức, quyền, quyết định duyệt và kết quả. Không lưu header, khóa hoặc số điện thoại thô.
 
-Hai cấu hình tìm kiếm được đặt tên `base` và `rerank` để tránh nhầm với thành viên. Mỗi bản 30 lần thử hội thoại cộng 8 câu RAG riêng. So từng ca, báo số ca đạt 3/3 và ca bị hồi quy. Khóa mã đầu chiều ngày 2. Nếu thay model, prompt, tool hoặc reviewer sau đó, chạy lại cả cặp trên cùng bản nộp.
+Hai cấu hình tìm kiếm được đặt tên `base` và `rerank` để tránh nhầm với thành viên. Mỗi bản 30 lần thử hội thoại cộng 8 câu RAG riêng. So từng ca, báo số ca đạt 3/3 và ca bị hồi quy. A khóa SHA sau khi D3 chạy thử đủ 10 ca và nhóm sửa lỗi F1–F8. D4 đo hai cấu hình trên SHA đó. Nếu thay model, prompt, tool hoặc reviewer sau đó, chạy lại cả cặp trên cùng bản nộp.

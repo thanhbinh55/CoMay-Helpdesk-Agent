@@ -1,4 +1,4 @@
-# Gõ Mây · Kế hoạch 2 ngày
+# Gõ Mây · Kế hoạch triển khai
 
 [Chạy dự án](../../README.md) · [Quy tắc Git](../../CONTRIBUTING.md) · [Hợp đồng v1](CONTRACT.md) · [Kịch bản kiểm thử](CASES.md) · [10 sơ đồ](../modules/README.md)
 
@@ -6,19 +6,19 @@
 
 | Việc | Người làm | Module | Review |
 |---|---|---|---|
-| [A](A.md) | TV1 | 01, 02, 04 · Điều phối, LLM, ngữ cảnh và CLI | TV2 |
-| [B](B.md) | TV2 | 03, 05, 06 · Bộ nhớ, hỗ trợ kỹ thuật và RAG | TV1 |
-| [C](C.md) | TV3 | 07, 08 · Tool, SQLite, ticket và đổi trả | TV4 |
-| [D](D.md) | TV4 | 09, 10 · Kiểm chứng, audit, eval và demo | TV3 |
+| [A](A.md) | Bình | 01, 02, 04 · Điều phối, LLM, ngữ cảnh và CLI | Bảo |
+| [B](B.md) | Bảo | 03, 05, 06 · Bộ nhớ, hỗ trợ kỹ thuật và RAG | Bình |
+| [C](C.md) | Hoàng | 07, 08 · Tool, SQLite, ticket và đổi trả | Phúc |
+| [D](D.md) | Phúc | 09, 10 · Kiểm chứng, audit, eval và demo | Hoàng |
 
-## Bốn mốc ghép code
+## Thứ tự triển khai và tích hợp
 
-| Mốc | Việc của A / B / C / D | Cả nhóm kiểm tra trước khi chuyển mốc |
-|---|---|---|
-| Ngày 1 sáng | A1 / B1 / C1 / D1 | Triage hợp lệ, tách dữ liệu khách, đọc đúng đơn, có audit. Chốt model và chạy thử E01. |
-| Ngày 1 chiều | A2 / B2 / C2 / D2 | Ghép CLI, tìm nguồn, ticket với quyết định mẫu. Chạy E01–E05, ghi lỗi theo mã ca. |
-| Ngày 2 sáng | A3 / B3 / C3 / D3 | Ghép phê duyệt thật trong shop giả, kiểm I01–I03 và E06–E07. Chạy đủ 10 ca một lần, sửa lỗi F1–F8 rồi khóa mã đo. |
-| Ngày 2 chiều | A4 / B4 / C4 / D4 | D đo hai cấu hình, B/C quay các cảnh, A kiểm clone sạch. Gộp báo cáo và video ≤ 180 giây. |
+Mỗi thành viên làm theo thứ tự 1 → 4 trong file của mình. Các phần độc lập có thể chạy song song bằng dữ liệu mẫu v1. Dòng **Thứ tự** ghi rõ đầu ra cần có trước khi ghép.
+
+1. **Dựng nền tảng.** Bắt đầu A1, B1, C1 và D1. A và D chốt model. Kiểm phân loại, tách dữ liệu khách, quyền đọc đơn và audit. Chạy thử E01 với fixture.
+2. **Ghép CLI, tra cứu và ticket.** Khi có B1, B2, C1 và D1, A2 nối các phần đọc. D2 dùng A2 và ticket của C2 để chạy E01–E05. E04 dùng quyết định mẫu. Ghi lỗi theo mã ca.
+3. **Ghép phê duyệt trong shop giả.** A3 cần C2, C3 và bộ kiểm của D2. Khi A3 và B3 đã sẵn sàng, D3 kiểm I01–I03, E06–E07 và chạy thử đủ 10 ca. Sửa lỗi F1–F8 trước khi A4 khóa SHA để đo.
+4. **Đo và bàn giao.** D4 đo hai cấu hình trên SHA đã khóa và gửi kết quả RAG cho B4. B4 đối chiếu kết quả, B4/C4 gửi cảnh quay cho D4. D hoàn tất báo cáo và video ≤ 180 giây, rồi A4 kiểm bản nộp từ clone sạch.
 
 **Ưu tiên** · Giữ thời gian cho F1–F8, eval và video. Nếu xong sớm trước khi khóa mã, C ghép MCP (F9) với A, D ghép reviewer và bàn giao (F10) với A. Nếu trễ, bỏ hai phần tùy chọn, giữ kiểm chứng bằng code và duyệt trước ghi.
 

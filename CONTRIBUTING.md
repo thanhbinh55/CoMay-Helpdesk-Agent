@@ -1,4 +1,4 @@
-# Làm việc với Git trong 2 ngày
+# Làm việc với Git
 
 [Chọn nhiệm vụ](docs/team/README.md) · [Hợp đồng dữ liệu](docs/team/CONTRACT.md) · [Kịch bản kiểm thử](docs/team/CASES.md)
 

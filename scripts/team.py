@@ -14,7 +14,7 @@ ROLES = "ABCD"
 REVIEW = dict(zip(ROLES, "BADC"))
 STATES = ("todo", "doing", "blocked", "review", "done")
 ROW = re.compile(
-    r"^- \[([ x])\] \*\*([A-D][1-4])\*\* · `(\w+)` · ([^·\n]+) · ([^·\n]+?)(?: · #([0-9]+))?$", re.M
+    r"^- \[([ x])\] \*\*([A-D][1-4])\*\* · `(\w+)` · ([^·\n]+?)(?: · #([0-9]+))?$", re.M
 )
 HEADER = re.compile(r"^\*\*Phụ trách\*\* .*", re.M)
 
@@ -23,14 +23,13 @@ HEADER = re.compile(r"^\*\*Phụ trách\*\* .*", re.M)
 class Task:
     code: str
     state: str
-    slot: str
     title: str
     pr: int | None
 
     def line(self):
         tick = "x" if self.state == "done" else " "
         link = f" · #{self.pr}" if self.pr else ""
-        return f"- [{tick}] **{self.code}** · `{self.state}` · {self.slot} · {self.title}{link}"
+        return f"- [{tick}] **{self.code}** · `{self.state}` · {self.title}{link}"
 
 
 def validate_names(names):
@@ -49,8 +48,8 @@ def validate_names(names):
 
 def parse(role, text):
     tasks = []
-    for tick, code, state, slot, title, pr in ROW.findall(text):
-        task = Task(code, state, slot, title, int(pr) if pr else None)
+    for tick, code, state, title, pr in ROW.findall(text):
+        task = Task(code, state, title, int(pr) if pr else None)
         if state not in STATES or (tick == "x") != (state == "done"):
             raise ValueError(f"{code} · Trạng thái hoặc ô đánh dấu không hợp lệ.")
         if state in ("review", "done") and not task.pr:
@@ -117,7 +116,7 @@ def sync(names, change=None, write=False):
 def report(names, board):
     total = sum(map(completed, board.values()))
     print(f"## Gõ Mây · {total}/16 nhiệm vụ hoàn thành ({total / 16:.1%})\n")
-    print("| Nhóm | Thành viên | Ngày 1 sáng | Ngày 1 chiều | Ngày 2 sáng | Ngày 2 chiều | Đạt |")
+    print("| Nhóm | Thành viên | Bước 1 | Bước 2 | Bước 3 | Bước 4 | Đạt |")
     print("|---|---|---|---|---|---|---|")
     for role, tasks in board.items():
         cells = " | ".join(f"{t.code} {t.state}" + (f" #{t.pr}" if t.pr else "") for t in tasks)

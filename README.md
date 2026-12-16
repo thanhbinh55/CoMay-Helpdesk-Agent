@@ -2,7 +2,7 @@
 
 Trợ lý AI cho cửa hàng bàn phím cơ giả lập. Agent hỗ trợ xử lý lỗi bàn phím, tra đơn và tồn kho, giải thích chính sách, mở phiếu hỗ trợ và xử lý đổi trả có phê duyệt.
 
-**[Nhận việc trong 2 ngày](docs/team/README.md)** · [Quy tắc Git và PR](CONTRIBUTING.md) · [Hợp đồng v1](docs/team/CONTRACT.md) · [Ca kiểm thử](docs/team/CASES.md)
+**[Bảng phân công](docs/team/README.md)** · [Quy tắc Git và PR](CONTRIBUTING.md) · [Hợp đồng v1](docs/team/CONTRACT.md) · [Ca kiểm thử](docs/team/CASES.md)
 
 | [A · Điều phối & LLM](docs/team/A.md) | [B · Bộ nhớ & RAG](docs/team/B.md) | [C · Tool & đổi trả](docs/team/C.md) | [D · Kiểm chứng & eval](docs/team/D.md) |
 |---|---|---|---|
