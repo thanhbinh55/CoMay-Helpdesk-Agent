@@ -1,6 +1,6 @@
 # C · Công cụ và nghiệp vụ
 
-**Phụ trách** TV3 · **Review** TV4 · **Hoàn thành** 0/4 (0%)
+**Phụ trách** Hoàng · **Review** Phúc · **Hoàn thành** 0/4 (0%)
 
 [Nhóm](README.md) · [07 Tool gateway](../modules/07-tools.png) · [08 Returns](../modules/08-returns.png) · [Ca kiểm thử](CASES.md)
 

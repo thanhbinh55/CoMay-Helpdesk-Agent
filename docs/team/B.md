@@ -1,6 +1,6 @@
 # B · Bộ nhớ và tri thức
 
-**Phụ trách** TV2 · **Review** TV1 · **Hoàn thành** 0/4 (0%)
+**Phụ trách** Bảo · **Review** Bình · **Hoàn thành** 0/4 (0%)
 
 [Nhóm](README.md) · [03 Memory](../modules/03-memory.png) · [05 Support](../modules/05-troubleshooting.png) · [06 RAG](../modules/06-agentic-rag.png) · [Ca kiểm thử](CASES.md)
 

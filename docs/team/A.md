@@ -1,6 +1,6 @@
 # A · Điều phối và mô hình
 
-**Phụ trách** TV1 · **Review** TV2 · **Hoàn thành** 0/4 (0%)
+**Phụ trách** Bình · **Review** Bảo · **Hoàn thành** 0/4 (0%)
 
 [Nhóm](README.md) · [01 LangGraph](../modules/01-langgraph.png) · [02 Planner](../modules/02-planner.png) · [04 Context](../modules/04-context.png) · [Ca kiểm thử](CASES.md)
 

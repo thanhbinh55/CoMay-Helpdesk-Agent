@@ -6,10 +6,10 @@
 
 | Việc | Người làm | Module | Review |
 |---|---|---|---|
-| [A](A.md) | TV1 | 01, 02, 04 · Điều phối, LLM, ngữ cảnh và CLI | TV2 |
-| [B](B.md) | TV2 | 03, 05, 06 · Bộ nhớ, hỗ trợ kỹ thuật và RAG | TV1 |
-| [C](C.md) | TV3 | 07, 08 · Tool, SQLite, ticket và đổi trả | TV4 |
-| [D](D.md) | TV4 | 09, 10 · Kiểm chứng, audit, eval và demo | TV3 |
+| [A](A.md) | Bình | 01, 02, 04 · Điều phối, LLM, ngữ cảnh và CLI | Bảo |
+| [B](B.md) | Bảo | 03, 05, 06 · Bộ nhớ, hỗ trợ kỹ thuật và RAG | Bình |
+| [C](C.md) | Hoàng | 07, 08 · Tool, SQLite, ticket và đổi trả | Phúc |
+| [D](D.md) | Phúc | 09, 10 · Kiểm chứng, audit, eval và demo | Hoàng |
 
 ## Bốn mốc ghép code
 

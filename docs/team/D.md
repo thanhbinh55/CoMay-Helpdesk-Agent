@@ -1,6 +1,6 @@
 # D · Kiểm chứng và đánh giá
 
-**Phụ trách** TV4 · **Review** TV3 · **Hoàn thành** 0/4 (0%)
+**Phụ trách** Phúc · **Review** Hoàng · **Hoàn thành** 0/4 (0%)
 
 [Nhóm](README.md) · [09 Reviewer](../modules/09-review.png) · [10 Eval](../modules/10-evaluation.png) · [Ca kiểm thử](CASES.md)
 
