@@ -1,0 +1,1253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Gõ Mây · Hợp đồng v1 · Bộ ví dụ",
+  "description": "Gốc kiểm bộ ví dụ. Kiểm từng kiểu theo tên trong $defs. Chỉ dùng dữ liệu giả.",
+  "$ref": "#/$defs/ExampleBundle",
+  "$defs": {
+    "Session": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thread_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "customer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "as_of": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "run_id",
+        "thread_id",
+        "customer_id",
+        "as_of"
+      ]
+    },
+    "Triage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "intent": {
+          "enum": [
+            "order_status",
+            "stock",
+            "policy",
+            "ticket",
+            "return_request",
+            "support",
+            "other"
+          ]
+        },
+        "order_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^GM[0-9]{4}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phone": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^0[0-9]{9}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sku": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z]{2}[0-9]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "when": {
+                "enum": [
+                  "always",
+                  "in_stock",
+                  "out_of_stock"
+                ]
+              },
+              "op": {
+                "enum": [
+                  "read_order",
+                  "read_stock",
+                  "explain_policy",
+                  "explain_refund",
+                  "ticket",
+                  "exchange",
+                  "refund",
+                  "troubleshoot",
+                  "clarify",
+                  "handoff"
+                ]
+              }
+            },
+            "required": [
+              "when",
+              "op"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 5
+        }
+      },
+      "required": [
+        "intent",
+        "order_id",
+        "phone",
+        "sku",
+        "steps"
+      ]
+    },
+    "Fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "customer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "customer_id",
+        "key",
+        "value",
+        "source",
+        "date",
+        "active"
+      ]
+    },
+    "Passage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chunk_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*#[1-9][0-9]*$"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sku": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z]{2}[0-9]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "chunk_id",
+        "version",
+        "content",
+        "sku"
+      ]
+    },
+    "Order": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "order_id": {
+          "type": "string",
+          "pattern": "^GM[0-9]{4}$"
+        },
+        "sku": {
+          "type": "string",
+          "pattern": "^[A-Z]{2}[0-9]{2}$"
+        },
+        "status": {
+          "enum": [
+            "processing",
+            "in_transit",
+            "delivered",
+            "exchanged",
+            "refunded"
+          ]
+        },
+        "delivered_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paid_vnd": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "defect_confirmed": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "order_id",
+        "sku",
+        "status",
+        "delivered_at",
+        "paid_vnd",
+        "defect_confirmed",
+        "version"
+      ]
+    },
+    "Receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "record_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "order_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^GM[0-9]{4}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "action": {
+          "enum": [
+            "ticket",
+            "exchange",
+            "refund"
+          ]
+        },
+        "amount_vnd": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sku": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z]{2}[0-9]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "request_id",
+        "record_id",
+        "order_id",
+        "action",
+        "amount_vnd",
+        "sku"
+      ]
+    },
+    "ReturnArgs": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "order_id": {
+              "type": "string",
+              "pattern": "^GM[0-9]{4}$"
+            },
+            "action": {
+              "const": "exchange"
+            },
+            "amount_vnd": {
+              "const": null
+            },
+            "sku": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}[0-9]{2}$"
+            }
+          },
+          "required": [
+            "order_id",
+            "action",
+            "amount_vnd",
+            "sku"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "order_id": {
+              "type": "string",
+              "pattern": "^GM[0-9]{4}$"
+            },
+            "action": {
+              "const": "refund"
+            },
+            "amount_vnd": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sku": {
+              "const": null
+            }
+          },
+          "required": [
+            "order_id",
+            "action",
+            "amount_vnd",
+            "sku"
+          ]
+        }
+      ]
+    },
+    "ToolCall": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "get_order_status"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "order_id": {
+                  "type": "string",
+                  "pattern": "^GM[0-9]{4}$"
+                }
+              },
+              "required": [
+                "order_id"
+              ]
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "args"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "check_stock"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "sku": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{2}[0-9]{2}$"
+                }
+              },
+              "required": [
+                "sku"
+              ]
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "args"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "search_policy"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "query": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sku": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Z]{2}[0-9]{2}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "query",
+                "sku"
+              ]
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "args"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "create_ticket"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "subject": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "order_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^GM[0-9]{4}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "subject",
+                "order_id"
+              ]
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "args"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "apply_return"
+            },
+            "args": {
+              "$ref": "#/$defs/ReturnArgs"
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "args"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "get_operation"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "request_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "request_id"
+              ]
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "args"
+          ]
+        }
+      ]
+    },
+    "ToolResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "get_order_status"
+            },
+            "ok": {
+              "const": true
+            },
+            "data": {
+              "$ref": "#/$defs/Order"
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "ok",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "check_stock"
+            },
+            "ok": {
+              "const": true
+            },
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "sku": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{2}[0-9]{2}$"
+                },
+                "available": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "sku",
+                "available"
+              ]
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "ok",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "search_policy"
+            },
+            "ok": {
+              "const": true
+            },
+            "data": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Passage"
+              },
+              "minItems": 0,
+              "maxItems": 3
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "ok",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "create_ticket"
+            },
+            "ok": {
+              "const": true
+            },
+            "data": {
+              "$ref": "#/$defs/Receipt"
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "ok",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "apply_return"
+            },
+            "ok": {
+              "const": true
+            },
+            "data": {
+              "$ref": "#/$defs/Receipt"
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "ok",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "get_operation"
+            },
+            "ok": {
+              "const": true
+            },
+            "data": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Receipt"
+              },
+              "minItems": 0
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "ok",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "enum": [
+                "get_order_status",
+                "check_stock",
+                "search_policy",
+                "create_ticket",
+                "apply_return",
+                "get_operation"
+              ]
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "enum": [
+                "INVALID_ARGUMENT",
+                "ORDER_UNAVAILABLE",
+                "FORBIDDEN",
+                "NOT_FOUND",
+                "STALE_APPROVAL",
+                "TIMEOUT",
+                "WRITE_UNKNOWN",
+                "UNAVAILABLE"
+              ]
+            },
+            "hint": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "ok",
+            "error",
+            "hint"
+          ]
+        }
+      ]
+    },
+    "WriteCall": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "create_ticket"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "subject": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "order_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^GM[0-9]{4}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "subject",
+                "order_id"
+              ]
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "args"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "const": "apply_return"
+            },
+            "args": {
+              "$ref": "#/$defs/ReturnArgs"
+            }
+          },
+          "required": [
+            "call_id",
+            "name",
+            "args"
+          ]
+        }
+      ]
+    },
+    "Proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session": {
+          "$ref": "#/$defs/Session"
+        },
+        "write": {
+          "$ref": "#/$defs/WriteCall"
+        },
+        "order_version": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*#[1-9][0-9]*$"
+          },
+          "minItems": 0
+        },
+        "policy_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "request_id",
+        "session",
+        "write",
+        "order_version",
+        "policy_refs",
+        "policy_version"
+      ]
+    },
+    "Approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thread_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "enum": [
+            "staff",
+            "manager"
+          ]
+        },
+        "decision": {
+          "enum": [
+            "approve",
+            "reject",
+            "revise"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "request_id",
+        "thread_id",
+        "actor_id",
+        "role",
+        "decision",
+        "at"
+      ]
+    },
+    "Draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "claim": {
+                "type": "string",
+                "minLength": 1
+              },
+              "refs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*#[1-9][0-9]*$"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "claim",
+              "refs"
+            ]
+          },
+          "minItems": 0
+        },
+        "call_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "message",
+        "claims",
+        "call_ids"
+      ]
+    },
+    "Verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "enum": [
+            "pass",
+            "revise",
+            "handoff"
+          ]
+        },
+        "failures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "rule": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expected": {
+                "type": "string",
+                "minLength": 1
+              },
+              "seen": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "rule",
+              "expected",
+              "seen"
+            ]
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "decision",
+        "failures"
+      ]
+    },
+    "Event": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "channel": {
+          "enum": [
+            "trace",
+            "audit"
+          ]
+        },
+        "event": {
+          "type": "string",
+          "minLength": 1
+        },
+        "call_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "details": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "run_id",
+        "seq",
+        "at",
+        "channel",
+        "event",
+        "call_id",
+        "request_id",
+        "actor_id",
+        "details"
+      ]
+    },
+    "Turn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "DONE",
+            "NEED_INPUT",
+            "WAIT_APPROVAL",
+            "DENIED",
+            "LIMITED",
+            "HUMAN_PENDING",
+            "HUMAN_ACTIVE"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "message",
+        "request_id"
+      ]
+    },
+    "ToolPair": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "call": {
+          "$ref": "#/$defs/ToolCall"
+        },
+        "result": {
+          "$ref": "#/$defs/ToolResult"
+        }
+      },
+      "required": [
+        "call",
+        "result"
+      ]
+    },
+    "ExampleBundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Session": {
+          "$ref": "#/$defs/Session"
+        },
+        "Triage": {
+          "$ref": "#/$defs/Triage"
+        },
+        "Fact": {
+          "$ref": "#/$defs/Fact"
+        },
+        "Passage": {
+          "$ref": "#/$defs/Passage"
+        },
+        "ToolCall": {
+          "$ref": "#/$defs/ToolCall"
+        },
+        "ToolResult": {
+          "$ref": "#/$defs/ToolResult"
+        },
+        "Proposal": {
+          "$ref": "#/$defs/Proposal"
+        },
+        "Approval": {
+          "$ref": "#/$defs/Approval"
+        },
+        "Draft": {
+          "$ref": "#/$defs/Draft"
+        },
+        "Verdict": {
+          "$ref": "#/$defs/Verdict"
+        },
+        "Event": {
+          "$ref": "#/$defs/Event"
+        },
+        "Turn": {
+          "$ref": "#/$defs/Turn"
+        },
+        "tool_examples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ToolPair"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "stock_scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ToolResult"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "exchange_example": {
+          "$ref": "#/$defs/ToolCall"
+        }
+      },
+      "required": [
+        "Session",
+        "Triage",
+        "Fact",
+        "Passage",
+        "ToolCall",
+        "ToolResult",
+        "Proposal",
+        "Approval",
+        "Draft",
+        "Verdict",
+        "Event",
+        "Turn",
+        "tool_examples",
+        "stock_scenarios",
+        "exchange_example"
+      ]
+    }
+  }
+}

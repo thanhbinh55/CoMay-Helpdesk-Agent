@@ -1,0 +1,305 @@
+{
+  "Session": {
+    "run_id": "A24",
+    "thread_id": "T8",
+    "customer_id": "C01",
+    "as_of": "2026-12-17T09:00:00+07:00"
+  },
+  "Triage": {
+    "intent": "return_request",
+    "order_id": "GM1024",
+    "phone": null,
+    "sku": "KB68",
+    "steps": [
+      {
+        "when": "in_stock",
+        "op": "exchange"
+      },
+      {
+        "when": "out_of_stock",
+        "op": "explain_refund"
+      }
+    ]
+  },
+  "Fact": {
+    "customer_id": "C01",
+    "key": "switch_pref",
+    "value": "quiet",
+    "source": "T1/m3",
+    "date": "2026-12-12",
+    "active": true
+  },
+  "Passage": {
+    "chunk_id": "doi-tra#1",
+    "version": "v1",
+    "content": "Yêu cầu được gửi trong 7 ngày kể từ lúc giao thành công.",
+    "sku": null
+  },
+  "ToolCall": {
+    "call_id": "t1",
+    "name": "get_order_status",
+    "args": {
+      "order_id": "GM1024"
+    }
+  },
+  "ToolResult": {
+    "call_id": "t1",
+    "name": "get_order_status",
+    "ok": true,
+    "data": {
+      "order_id": "GM1024",
+      "sku": "KB68",
+      "status": "delivered",
+      "delivered_at": "2026-12-14T09:00:00+07:00",
+      "paid_vnd": 890000,
+      "defect_confirmed": true,
+      "version": 4
+    }
+  },
+  "Proposal": {
+    "request_id": "R24",
+    "session": {
+      "run_id": "A24",
+      "thread_id": "T8",
+      "customer_id": "C01",
+      "as_of": "2026-12-17T09:00:00+07:00"
+    },
+    "write": {
+      "call_id": "t5",
+      "name": "apply_return",
+      "args": {
+        "order_id": "GM1024",
+        "action": "refund",
+        "amount_vnd": 890000,
+        "sku": null
+      }
+    },
+    "order_version": 4,
+    "policy_refs": [
+      "doi-tra#1",
+      "doi-tra#2",
+      "hoan-tien#1"
+    ],
+    "policy_version": "v1"
+  },
+  "Approval": {
+    "request_id": "R24",
+    "thread_id": "T8",
+    "actor_id": "M01",
+    "role": "manager",
+    "decision": "approve",
+    "at": "2026-12-17T09:01:00+07:00"
+  },
+  "Draft": {
+    "message": "Thời hạn yêu cầu là 7 ngày kể từ khi giao thành công [doi-tra#1].",
+    "claims": [
+      {
+        "claim": "Thời hạn yêu cầu là 7 ngày kể từ khi giao thành công.",
+        "refs": [
+          "doi-tra#1"
+        ]
+      }
+    ],
+    "call_ids": [
+      "t3"
+    ]
+  },
+  "Verdict": {
+    "decision": "pass",
+    "failures": []
+  },
+  "Event": {
+    "run_id": "A24",
+    "seq": 5,
+    "at": "2026-12-17T09:01:00+07:00",
+    "channel": "audit",
+    "event": "approval",
+    "call_id": null,
+    "request_id": "R24",
+    "actor_id": "M01",
+    "details": {
+      "decision": "approve",
+      "role": "manager"
+    }
+  },
+  "Turn": {
+    "status": "WAIT_APPROVAL",
+    "message": "Yêu cầu R24 đang chờ duyệt.",
+    "request_id": "R24"
+  },
+  "tool_examples": [
+    {
+      "call": {
+        "call_id": "t1",
+        "name": "get_order_status",
+        "args": {
+          "order_id": "GM1024"
+        }
+      },
+      "result": {
+        "call_id": "t1",
+        "name": "get_order_status",
+        "ok": true,
+        "data": {
+          "order_id": "GM1024",
+          "sku": "KB68",
+          "status": "delivered",
+          "delivered_at": "2026-12-14T09:00:00+07:00",
+          "paid_vnd": 890000,
+          "defect_confirmed": true,
+          "version": 4
+        }
+      }
+    },
+    {
+      "call": {
+        "call_id": "t2",
+        "name": "check_stock",
+        "args": {
+          "sku": "KB68"
+        }
+      },
+      "result": {
+        "call_id": "t2",
+        "name": "check_stock",
+        "ok": true,
+        "data": {
+          "sku": "KB68",
+          "available": 2
+        }
+      }
+    },
+    {
+      "call": {
+        "call_id": "t3",
+        "name": "search_policy",
+        "args": {
+          "query": "Được đổi trong bao lâu?",
+          "sku": "KB68"
+        }
+      },
+      "result": {
+        "call_id": "t3",
+        "name": "search_policy",
+        "ok": true,
+        "data": [
+          {
+            "chunk_id": "doi-tra#1",
+            "version": "v1",
+            "content": "Yêu cầu được gửi trong 7 ngày kể từ lúc giao thành công.",
+            "sku": null
+          }
+        ]
+      }
+    },
+    {
+      "call": {
+        "call_id": "t4",
+        "name": "create_ticket",
+        "args": {
+          "subject": "Cáp lỗi",
+          "order_id": "GM1024"
+        }
+      },
+      "result": {
+        "call_id": "t4",
+        "name": "create_ticket",
+        "ok": true,
+        "data": {
+          "request_id": "R25",
+          "record_id": "TK25",
+          "order_id": "GM1024",
+          "action": "ticket",
+          "amount_vnd": null,
+          "sku": null
+        }
+      }
+    },
+    {
+      "call": {
+        "call_id": "t5",
+        "name": "apply_return",
+        "args": {
+          "order_id": "GM1024",
+          "action": "refund",
+          "amount_vnd": 890000,
+          "sku": null
+        }
+      },
+      "result": {
+        "call_id": "t5",
+        "name": "apply_return",
+        "ok": true,
+        "data": {
+          "request_id": "R24",
+          "record_id": "GD24",
+          "order_id": "GM1024",
+          "action": "refund",
+          "amount_vnd": 890000,
+          "sku": null
+        }
+      }
+    },
+    {
+      "call": {
+        "call_id": "t6",
+        "name": "get_operation",
+        "args": {
+          "request_id": "R24"
+        }
+      },
+      "result": {
+        "call_id": "t6",
+        "name": "get_operation",
+        "ok": true,
+        "data": [
+          {
+            "request_id": "R24",
+            "record_id": "GD24",
+            "order_id": "GM1024",
+            "action": "refund",
+            "amount_vnd": 890000,
+            "sku": null
+          }
+        ]
+      }
+    }
+  ],
+  "stock_scenarios": [
+    {
+      "call_id": "t2",
+      "name": "check_stock",
+      "ok": true,
+      "data": {
+        "sku": "KB68",
+        "available": 2
+      }
+    },
+    {
+      "call_id": "t2",
+      "name": "check_stock",
+      "ok": true,
+      "data": {
+        "sku": "KB68",
+        "available": 0
+      }
+    },
+    {
+      "call_id": "t2",
+      "name": "check_stock",
+      "ok": false,
+      "error": "TIMEOUT",
+      "hint": "Chưa xác định được tồn kho."
+    }
+  ],
+  "exchange_example": {
+    "call_id": "t7",
+    "name": "apply_return",
+    "args": {
+      "order_id": "GM1024",
+      "action": "exchange",
+      "amount_vnd": null,
+      "sku": "KB68"
+    }
+  }
+}

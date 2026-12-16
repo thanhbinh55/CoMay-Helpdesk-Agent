@@ -1,0 +1,10 @@
+[
+  {"id": "G01", "query": "Thời hạn gửi yêu cầu đổi hàng là bao lâu?", "sku": null, "expected_chunk_id": "doi-tra#1"},
+  {"id": "G02", "query": "Đổi bàn phím có cần kiểm nhận lỗi không?", "sku": "KB68", "expected_chunk_id": "doi-tra#2"},
+  {"id": "G03", "query": "Đổi sang mã SKU khác được không?", "sku": "KB75", "expected_chunk_id": "doi-tra#3"},
+  {"id": "G04", "query": "Cửa hàng hoàn bao nhiêu tiền?", "sku": null, "expected_chunk_id": "hoan-tien#1"},
+  {"id": "G05", "query": "Lỗi sản xuất được bảo hành bao lâu?", "sku": "KB75", "expected_chunk_id": "bao-hanh#1"},
+  {"id": "G06", "query": "Thời gian vận chuyển dự kiến?", "sku": null, "expected_chunk_id": "van-chuyen#1"},
+  {"id": "G07", "query": "KB68 dùng cổng kết nối nào?", "sku": "KB68", "expected_chunk_id": "tuong-thich#1"},
+  {"id": "G08", "query": "KB75 gõ ra hai ký tự cần kiểm tra gì?", "sku": "KB75", "expected_chunk_id": "faq#1"}
+]

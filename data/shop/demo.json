@@ -1,0 +1,19 @@
+{
+  "inventory": {"KB68": 2, "KB75": 2, "SW01": 10},
+  "orders": [
+    {
+      "customer_id": "C01", "order_id": "GM1024", "sku": "KB68", "status": "delivered",
+      "delivered_at": "2026-12-14T09:00:00+07:00", "paid_vnd": 890000,
+      "defect_confirmed": true, "version": 4
+    },
+    {
+      "customer_id": "C02", "order_id": "GM1025", "sku": "SW01", "status": "in_transit",
+      "delivered_at": null, "paid_vnd": 170000, "defect_confirmed": false, "version": 1
+    },
+    {
+      "customer_id": "C01", "order_id": "GM1026", "sku": "KB75", "status": "delivered",
+      "delivered_at": "2026-12-12T09:00:00+07:00", "paid_vnd": 990000,
+      "defect_confirmed": true, "version": 2
+    }
+  ]
+}

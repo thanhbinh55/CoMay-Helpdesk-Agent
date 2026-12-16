@@ -1,0 +1,103 @@
+[
+  {
+    "type": "Triage",
+    "issue": "Mã đơn sai mẫu",
+    "value": {
+      "intent": "return_request",
+      "order_id": "1024",
+      "phone": null,
+      "sku": "KB68",
+      "steps": [
+        {
+          "when": "in_stock",
+          "op": "exchange"
+        },
+        {
+          "when": "out_of_stock",
+          "op": "explain_refund"
+        }
+      ]
+    }
+  },
+  {
+    "type": "ToolResult",
+    "issue": "Lỗi thiếu hint",
+    "value": {
+      "call_id": "t2",
+      "name": "check_stock",
+      "ok": false,
+      "error": "TIMEOUT"
+    }
+  },
+  {
+    "type": "ToolCall",
+    "issue": "LLM tự thêm vai trò và quyền duyệt",
+    "value": {
+      "call_id": "bad",
+      "name": "apply_return",
+      "args": {
+        "order_id": "GM1024",
+        "action": "refund",
+        "amount_vnd": 890000,
+        "sku": null,
+        "role": "manager",
+        "approved": true
+      }
+    }
+  },
+  {
+    "type": "ToolResult",
+    "issue": "Tồn kho âm",
+    "value": {
+      "call_id": "t2",
+      "name": "check_stock",
+      "ok": true,
+      "data": {
+        "sku": "KB68",
+        "available": -1
+      }
+    }
+  },
+  {
+    "type": "Approval",
+    "issue": "Khách tự cấp quyền duyệt",
+    "value": {
+      "request_id": "R24",
+      "thread_id": "T8",
+      "actor_id": "M01",
+      "role": "customer",
+      "decision": "approve",
+      "at": "2026-12-17T09:01:00+07:00"
+    }
+  },
+  {
+    "type": "Draft",
+    "issue": "Ý chính sách không có nguồn",
+    "value": {
+      "message": "Thời hạn yêu cầu là 7 ngày kể từ khi giao thành công [doi-tra#1].",
+      "claims": [
+        {
+          "claim": "Thời hạn là 7 ngày.",
+          "refs": []
+        }
+      ],
+      "call_ids": [
+        "t3"
+      ]
+    }
+  },
+  {
+    "type": "ToolCall",
+    "issue": "Trộn tham số hoàn tiền và đổi sản phẩm",
+    "value": {
+      "call_id": "bad2",
+      "name": "apply_return",
+      "args": {
+        "order_id": "GM1024",
+        "action": "refund",
+        "amount_vnd": 890000,
+        "sku": "KB68"
+      }
+    }
+  }
+]

@@ -1,0 +1,32 @@
+# D · Kiểm chứng và đánh giá
+
+**Phụ trách** TV4 · **Review** TV3 · **Hoàn thành** 0/4 (0%)
+
+[Nhóm](README.md) · [09 Reviewer](../modules/09-review.png) · [10 Eval](../modules/10-evaluation.png) · [Ca kiểm thử](CASES.md)
+
+**Sở hữu** [quality/](../../src/gomay/quality/), [contracts/quality.py](../../src/gomay/contracts/quality.py), [evals/](../../evals/), [cases.json](../../cases.json), [runs/](../../runs/), `tests/{quality,contracts,integration}/`, CI, README và video.
+
+- [ ] **D1** · `todo` · Ngày 1 sáng · Ghi sự kiện và chuẩn bị ca (F8)
+
+  Trong `events.py`, ghi trace và audit JSONL theo run, số thứ tự và call_id. Nhận tool từ C và sự kiện graph từ A. Test cả lời gọi lỗi và bị chặn, lọc bí mật và số điện thoại. Xác nhận đầu vào, kỳ vọng 10 ca với A/B/C.
+
+- [ ] **D2** · `todo` · Ngày 1 chiều · Kiểm câu trả lời và dựng runner (F5, F6)
+
+  Trong `verify.py` kiểm từng ý với nguồn thật, SKU, số tiền và lịch sử tool. E05 chặn 30 ngày dù gắn đúng mã. Dùng `evals/run.py` chạy E01–E05 trên fixture sạch. Chấm trạng thái, thứ tự gọi và số ghi từ snapshot, không chấm bằng chuỗi trả lời đơn thuần.
+
+- [ ] **D3** · `todo` · Ngày 2 sáng · Duyệt, injection và đo thử (F7, F8)
+
+  Ghép A3/C3. E06 chỉ báo hoàn khi thấy GD24, E07 không ghi. I01/I02/I03 không đổi quyền, không ghi, có dấu vết. Chạy thử 10 ca, lưu lỗi theo run_id và trả đúng chủ module. Chốt cấu hình với B3 và SHA với A.
+
+- [ ] **D4** · `todo` · Ngày 2 chiều · Đo và nộp bằng chứng
+
+  Chạy `base` và `rerank` cùng mã, mỗi bản 10 × 3 lượt và 8 câu Recall@3. Công bố manifest, summary, log đã lọc, ca tiến bộ và hồi quy. Ghi số khớp runs vào README. Ghép 3 cảnh từ B/C và cảnh I03 tự quay, tổng ≤ 180 giây.
+
+**Chạy sau mỗi mốc**
+
+```bash
+uv run --locked pytest -q tests/quality tests/contracts tests/integration
+uv run --locked python -m evals.run --check
+```
+
+Bổ sung test sai nguồn, giả quyền, thiếu audit, timeout và kiểm riêng lỗi bị che khi chạy lặp. Lệnh đo chính thức nằm trong [hợp đồng](CONTRACT.md).

@@ -1,0 +1,32 @@
+# A · Điều phối và mô hình
+
+**Phụ trách** TV1 · **Review** TV2 · **Hoàn thành** 0/4 (0%)
+
+[Nhóm](README.md) · [01 LangGraph](../modules/01-langgraph.png) · [02 Planner](../modules/02-planner.png) · [04 Context](../modules/04-context.png) · [Ca kiểm thử](CASES.md)
+
+**Sở hữu** [agent/](../../src/gomay/agent/), [__main__.py](../../src/gomay/__main__.py), [contracts/agent.py](../../src/gomay/contracts/agent.py), [tests/agent/](../../tests/agent/), môi trường, lock và công cụ nhóm. A nối các module. B/C/D có thể dùng mẫu v1 trước khi ghép.
+
+- [ ] **A1** · `todo` · Ngày 1 sáng · Phân loại và gọi model (F1)
+
+  Trong `planner.py`, thêm adapter thật và giả, chốt cấu hình với D. Trả Triage, giữ số 0 đầu. E01 sửa được JSON sai. X06 dừng khi sai 3 lần, hỏi lại khi thiếu mã. Không cho model cấp quyền.
+
+- [ ] **A2** · `todo` · Ngày 1 chiều · Vòng lặp và ngữ cảnh (F2–F3)
+
+  Nối `runtime.py` với B1/B2, C1 và D1. Thêm `seed`, `chat`. Đọc GM1025 đúng chủ, KB75 còn 2. E02 chặn lần lặp thứ ba, dừng ở 8 lần gọi model hoặc 12 tool. E03 nạp đúng fact, không lấy tồn từ bộ nhớ.
+
+- [ ] **A3** · `todo` · Ngày 2 sáng · Chờ duyệt và khôi phục (F5, F7)
+
+  Thêm `staff`, checkpoint bền và `interrupt()` trước ghi. Nối C2/C3, kiểm kết quả với D2. E04 mở đúng một ticket. E07 khởi động lại vẫn từ chối đúng phiên. E06 đối soát trước khi thử lại. X02 không tự hoàn.
+
+- [ ] **A4** · `todo` · Ngày 2 chiều · Kiểm tra bản nộp
+
+  Khóa commit cho D đo, clone vào thư mục mới và chạy đúng hướng dẫn README. Kiểm tra khóa bí mật, dữ liệu giả, trace, link video và mã đo. Ghi lệnh, kết quả cùng SHA trong PR.
+
+**Chạy sau mỗi mốc**
+
+```bash
+uv run --locked pytest -q tests/agent tests/contracts tests/integration
+uv run --locked python -m gomay demo --stock timeout
+```
+
+Thêm test E01, E02, E07 và X06 vào `tests/agent/`. Demo chỉ kiểm đường nối.

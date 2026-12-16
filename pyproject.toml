@@ -1,0 +1,32 @@
+[project]
+name = "gomay"
+version = "0.1.0"
+description = "Gõ Mây · Helpdesk Agent"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "langgraph>=1,<2",
+    "pydantic>=2.10,<3",
+]
+
+[dependency-groups]
+dev = [
+    "jsonschema[format-nongpl]>=4.23,<5",
+    "pytest>=8,<10",
+    "ruff>=0.11,<1",
+    "xlsxwriter>=3.2,<4",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.12"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--import-mode=importlib"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
