@@ -43,16 +43,16 @@ def export(path: Path):
             (
                 group,
                 [9, 25, 30, 25, 12, 12, 16],
-                "GÕ MÂY    /    Kế hoạch 2 ngày",
+                "GÕ MÂY    /    Kế hoạch triển khai",
                 "Nhập tên ở B5:B8 để xem phân công. Cập nhật chính thức bằng scripts/team.py trong Git.",
                 ["Mã", "Thành viên", "Module", "Review", "Đã xong", "Tổng", "Tiến độ"],
             ),
             (
                 tasks,
-                [9, 20, 25, 25, 49, 15, 10],
+                [9, 9, 25, 25, 49, 15, 10],
                 "GÕ MÂY    /    16 đầu việc",
                 "Nguồn từ docs/team/A.md đến D.md. Trạng thái thay đổi ở đây chỉ dùng để xem thử.",
-                ["Mã", "Buổi", "Thành viên", "Review", "Công việc", "Trạng thái", "PR"],
+                ["Mã", "Bước", "Thành viên", "Review", "Công việc", "Trạng thái", "PR"],
             ),
         ]:
             sheet.hide_gridlines(2)
@@ -94,7 +94,7 @@ def export(path: Path):
                 n = 5 + j * 4 + i
                 tasks.set_row(n - 1, 33)
                 tasks.write(f"A{n}", task.code, count)
-                tasks.write(f"B{n}", task.slot, cell)
+                tasks.write_number(f"B{n}", j + 1, cell)
                 tasks.write_formula(f"C{n}", f"='Nhóm'!$B${r}", cell, names[role])
                 tasks.write_formula(f"D{n}", f"='Nhóm'!$B${rows[reviewer]}", cell, names[reviewer])
                 tasks.write(f"E{n}", task.title, label)
