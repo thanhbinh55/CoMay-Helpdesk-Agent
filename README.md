@@ -22,7 +22,9 @@ uv run --locked python -m gomay demo --stock timeout
 uv run --locked python -m evals.run --check
 ```
 
-**Phạm vi hiện tại** · LangGraph chạy một tình huống mẫu với schema Pydantic, 3 đơn, 3 SKU, tìm kiếm từ khóa và kiểm trích dẫn nguyên văn. Demo trả `LIMITED`, chỉ đọc dữ liệu và ghi sự kiện trong bộ nhớ. Chưa nối model, bộ nhớ bền, duyệt ghi, MCP hay đo điểm. Các mục dưới mô tả thiết kế đích.
+**Trợ lý đầy đủ** · [Harness của Gõ Mây](docs/harness/README.md) chạy trọn luồng hỏi đáp, duyệt và bàn giao bằng model thật. Lệnh nằm trong `python -m gomay.helpdesk`.
+
+**Phạm vi bản demo LangGraph** · LangGraph chạy một tình huống mẫu với schema Pydantic, 3 đơn, 3 SKU, tìm kiếm từ khóa và kiểm trích dẫn nguyên văn. Demo trả `LIMITED`, chỉ đọc dữ liệu và ghi sự kiện trong bộ nhớ. Chưa nối model, bộ nhớ bền, duyệt ghi, MCP hay đo điểm. Các mục dưới mô tả thiết kế đích.
 
 ## Một câu hỏi, hai ý định
 
