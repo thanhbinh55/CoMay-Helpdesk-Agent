@@ -40,3 +40,14 @@ def test_multiple_handoffs_keep_distinct_reasons_and_unsettled_request(desk, ses
     desk.open(session, "x", "Cáp lỗi", request_id="R24", failures=[{"rule": "A"}])
     again = desk.open(session, "y", "Thêm lỗi", failures=[{"rule": "A"}, {"rule": "B"}])
     assert again.details == {"request_id": "R24", "failures": [{"rule": "A"}, {"rule": "B"}]}
+
+
+def test_only_assignee_can_release_and_history_follows_next_staff(desk, session):
+    desk.open(session, "x", "x")
+    desk.claim("H1", "S01")
+    desk.reply("H1", "S01", "Đã tiếp nhận")
+    with pytest.raises(DeskError):
+        desk.release("H1", "S02")
+    assert desk.release("H1", "S01").assigned_to is None
+    assert desk.claim("H1", "S02").assigned_to == "S02"
+    assert desk.unread(session) == [("S01", "Đã tiếp nhận")]

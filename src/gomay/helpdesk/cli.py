@@ -278,6 +278,10 @@ def staff(args) -> int:
             print(f"[{turn.status}] Gửi khách: {turn.message}")
         elif args.action == "claim":
             print(f"{args.actor} nhận ca {desk.claim(args.target, args.actor).case_id}.")
+        elif args.action == "release":
+            case = desk.release(args.target, args.actor)
+            print(f"Đã trả ca {case.case_id} về hàng chờ.")
+
         elif args.action == "reply":
             desk.reply(args.target, args.actor, " ".join(args.text))
             print("Đã gửi.")
@@ -439,6 +443,7 @@ def parser() -> argparse.ArgumentParser:
             "revise",
             "resume",
             "claim",
+            "release",
             "reply",
             "resolve",
             "brief",
