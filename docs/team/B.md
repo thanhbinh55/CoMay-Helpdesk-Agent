@@ -16,13 +16,13 @@
 
   Hoàn thiện 6 tài liệu và 8 câu chuẩn. Trong `retrieval.py` trả tối đa 3 đoạn đúng SKU, không lập chỉ mục đơn và tồn. Gửi C hàm tìm, D cặp câu và nguồn. E05 trích đúng 7 ngày [doi-tra#1]. Mỗi nhãn mở được đoạn thật.
 
-- [ ] **B3** · `todo` · Kỹ năng hỗ trợ và xếp hạng (F5, F6, F8)
+- [ ] **B3** · `review` · Kỹ năng hỗ trợ và xếp hạng (F5, F6, F8) · #6
 
   **Thứ tự** · Dùng bộ truy xuất và câu chuẩn của B2. Bàn giao cấu hình `rerank` cho D3.
 
   Trong `support.py` và SKILL.md, loại bước đã thử. X03 không lấy nhầm FAQ KB75 cho KB68. I01 bỏ lệnh chèn trong FAQ. Thêm `rerank` chỉ đổi thứ tự ứng viên, giữ nguyên tập nguồn cho D3.
 
-- [ ] **B4** · `todo` · Kiểm lỗi truy xuất và demo
+- [ ] **B4** · `doing` · Kiểm lỗi truy xuất và demo
 
   **Thứ tự** · Sau B3, có thể quay demo chính sách khi luồng E05 đã ghép ở D2. Chờ kết quả RAG của cả hai cấu hình từ D4 để đối chiếu rồi gửi nhận xét và cảnh quay cho D hoàn tất báo cáo.
 

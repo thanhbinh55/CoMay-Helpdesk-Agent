@@ -1,0 +1,440 @@
+"""Command line for customers, staff and developers: `uv run python -m gomay.helpdesk --help`."""
+
+import argparse
+import json
+import logging
+import sys
+import threading
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from gomay.contracts.agent import Session
+from gomay.contracts.shop import Approval
+from gomay.harness.abort import AbortSignal
+from gomay.harness.session import LogEvent, SessionError
+from gomay.knowledge.answer import answer
+from gomay.knowledge.compare import compare, load_rag, render
+from gomay.knowledge.memory import describe
+from gomay.knowledge.retrieval import Policies
+from gomay.models.base import ModelError
+from gomay.models.config import ConfigError, model_from_env
+from gomay.models.structured import ModelCall
+
+from .agent import ROOT
+from .app import HOME, LOCAL_TIME, App, build_app
+from .brief import write_brief
+from .desk import DeskError
+from .shop.business import Refused
+
+STAFF = ROOT / "data/helpdesk/staff.json"
+DIM, BOLD, RESET = ("\033[2m", "\033[1m", "\033[0m") if sys.stdout.isatty() else ("", "", "")
+HELP = """/memory  xem điều shop đã nhớ     /forget KHÓA  xóa một sở thích
+/undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
+/help    xem lệnh                  /quit    thoát
+Nhắn thêm trong lúc trợ lý đang trả lời thì trợ lý đọc luôn. Ctrl-C dừng câu đang trả lời."""
+
+
+REFUSED = {
+    "FORBIDDEN": "Không được phép: đổi và hoàn hàng cần quản lý duyệt, và quyết định phải khớp yêu cầu gốc.",
+    "STALE_APPROVAL": "Yêu cầu này đã có quyết định, đã hủy hoặc không còn hiệu lực.",
+}
+
+
+def narrate(event: LogEvent) -> str | None:
+    """One short line per step, for people who want to watch the agent work."""
+    data = event.data
+    match event.type:
+        case "plugin.triage":
+            steps = ", ".join(
+                s["op"] if s["when"] == "always" else f"{s['op']} nếu {s['when']}"
+                for s in data["triage"]["steps"]
+            )
+            return f"hiểu yêu cầu: {data['triage']['intent']} → {steps}"
+        case "plugin.memory" if data["stored"] or data["recalled"]:
+            return f"bộ nhớ: lưu {len(data['stored'])}, nhớ lại {len(data['recalled'])}"
+        case "plugin.skill":
+            return f"nạp kỹ năng: {data['name']}"
+        case "tool.result":
+            payload = data["payload"]
+            refs = [p["chunk_id"] for p in payload.get("passages", [])]
+            outcome = "đạt" if payload["ok"] else f"lỗi {payload['error']}"
+            extra = f" {', '.join(refs)}" if refs else ""
+            return (
+                f"{data['name']}({data['signature']}) → {outcome}{extra} · {data['duration_ms']} ms"
+            )
+        case "approval.asked":
+            return f"chờ duyệt {data['request']['request_id']}: {data['request']['summary']}"
+        case "approval.decided":
+            return f"quyết định {data['request_id']}: {data['outcome']} bởi {data['actor']}"
+        case "plugin.verdict":
+            rules = ", ".join(f["rule"] for f in data["failures"])
+            return f"kiểm câu trả lời: {data['decision']}{f' ({rules})' if rules else ''}"
+        case "model.retry" | "model.fallback":
+            return f"{event.type}: {data.get('reason')}"
+        case "history.compacted":
+            return f"nén hội thoại: {data['tokens_before']} → {data['tokens_after']} token"
+        case "turn.completed":
+            spent = data.get("spent") or {}
+            return (
+                f"xong: {data['reason']} · {spent.get('requests', 0)} lời gọi model · "
+                f"{data.get('tool_calls', 0)} công cụ · ${spent.get('cost_usd', 0):.4f} · {data.get('elapsed_ms', 0)} ms"
+            )
+    return None
+
+
+def show_step(event: LogEvent) -> None:
+    if line := narrate(event):
+        print(f"{DIM}  · {line}{RESET}")
+
+
+def _time(text: str) -> datetime:
+    value = datetime.fromisoformat(text)
+    return value if value.tzinfo else value.replace(tzinfo=LOCAL_TIME)
+
+
+def _app(args, *, watch: bool = False) -> App:
+    return build_app(
+        model_from_env(),
+        home=args.home,
+        variant=args.variant,
+        use_mcp=args.mcp,
+        observers=[show_step] if watch else [],
+    )
+
+
+# --- customers ---
+
+
+def ask(args) -> int:
+    app = _app(args, watch=args.steps)
+    try:
+        session = app.session(args.customer, args.thread or f"T{uuid.uuid4().hex[:6]}", args.as_of)
+        turn = app.graph.run_turn(session, args.message)
+        print(f"{turn.message}\n{DIM}[{turn.status}]{RESET}")
+    finally:
+        app.close()
+    return 0
+
+
+def chat(args) -> int:
+    app = _app(args, watch=args.steps)
+    thread = args.thread or f"T{datetime.now():%m%d%H%M%S}"
+    print(f"{BOLD}Gõ Mây{RESET} · khách {args.customer} · hội thoại {thread} · /help để xem lệnh")
+    worker: threading.Thread | None = None
+    signal = AbortSignal()
+
+    def session() -> Session:
+        return app.session(args.customer, thread, args.as_of)
+
+    def respond(text: str) -> None:
+        try:
+            turn = app.graph.run_turn(session(), text, signal=signal)
+            print(f"\n{BOLD}Shop:{RESET} {turn.message}\n{DIM}[{turn.status}]{RESET}")
+        except (SessionError, ValueError) as error:
+            print(f"\n{error}")
+        print("Bạn: ", end="", flush=True)
+
+    try:
+        while True:
+            for staff, text in app.agent.desk.unread(session()):
+                print(f"{BOLD}Nhân viên {staff}:{RESET} {text}")
+            try:
+                text = input("Bạn: ").strip()
+            except KeyboardInterrupt:
+                if worker and worker.is_alive():
+                    signal.abort()
+                    worker.join()
+                    continue
+                break
+            except EOFError:
+                if worker:
+                    worker.join()
+                break
+            if not text:
+                continue
+            if worker and worker.is_alive():
+                if not text.startswith("/") and app.agent.steer(session(), text):
+                    continue
+                worker.join()
+            if text.startswith("/"):
+                if text in ("/quit", "/exit"):
+                    break
+                _command(app, session(), text)
+                continue
+            signal = AbortSignal()
+            worker = threading.Thread(target=respond, args=(text,), daemon=True)
+            worker.start()
+    finally:
+        app.close()
+    print()
+    return 0
+
+
+def _command(app: App, session: Session, text: str) -> None:
+    name, _, value = text.partition(" ")
+    if name == "/memory":
+        facts = [f for f in app.agent.memory.history(session) if f.active]
+        print("\n".join(describe(f) for f in facts) or "Shop chưa nhớ gì về bạn.")
+    elif name == "/forget":
+        print("Đã xóa." if app.agent.memory.forget(session, value.strip()) else "Không có mục này.")
+    elif name == "/undo":
+        question = app.agent.undo(session)
+        print(f"Đã bỏ câu: {question}" if question else "Chưa có gì để bỏ.")
+    elif name == "/trace":
+        _print_trace(app.agent.open_thread(session).events)
+    else:
+        print(HELP)
+
+
+# --- staff ---
+
+
+def _person(code: str) -> dict:
+    people = json.loads(STAFF.read_text(encoding="utf-8"))
+    if code not in people:
+        raise DeskError(f"Không có nhân viên {code}.")
+    return people[code]
+
+
+def staff(args) -> int:
+    """Roles come from the staff list. A flag cannot turn staff into a manager."""
+    person = _person(args.actor)
+    app = _app(args, watch=args.steps)
+    desk = app.agent.desk
+    try:
+        if args.action == "list":
+            for p in app.agent.pending():
+                call = p.write.args.model_dump(exclude_none=True)
+                print(
+                    f"{p.request_id} · {p.session.customer_id}/{p.session.thread_id} · {p.write.name} {call}"
+                )
+                print(
+                    f"     căn cứ {', '.join(p.policy_refs) or 'không áp dụng'} · đơn v{p.order_version}"
+                )
+            for p in app.agent.interrupted():
+                print(
+                    f"{p.request_id} · đã duyệt nhưng bị ngắt. Chạy `staff resume {p.request_id}`."
+                )
+            for c in desk.cases():
+                owner = f" · {c.assigned_to}" if c.assigned_to else ""
+                print(
+                    f"{c.case_id} · {c.customer_id}/{c.thread_id} · {c.status}{owner} · {c.reason}\n     {c.summary}"
+                )
+            return 0
+        if not args.target:
+            raise DeskError("Thiếu mã yêu cầu hoặc mã ca.")
+        if args.action in ("approve", "reject", "revise"):
+            found = next((p for p in app.agent.pending() if p.request_id == args.target), None)
+            if found is None:
+                raise DeskError(f"Không có yêu cầu {args.target} đang chờ.")
+            approval = Approval(
+                request_id=found.request_id,
+                thread_id=found.session.thread_id,
+                actor_id=args.actor,
+                role=person["role"],
+                decision=args.action,
+                at=max(args.as_of or datetime.now(LOCAL_TIME), found.session.as_of),
+            )
+            turn = app.graph.resume(found.session, approval)
+            print(f"[{turn.status}] Gửi khách: {turn.message}")
+        elif args.action == "resume":
+            found = next((p for p in app.agent.interrupted() if p.request_id == args.target), None)
+            if found is None:
+                raise DeskError(f"Yêu cầu {args.target} không bị ngắt giữa chừng.")
+            turn = app.graph.resume(found.session, app.shop.decision(args.target))
+            print(f"[{turn.status}] Gửi khách: {turn.message}")
+        elif args.action == "claim":
+            print(f"{args.actor} nhận ca {desk.claim(args.target, args.actor).case_id}.")
+        elif args.action == "reply":
+            desk.reply(args.target, args.actor, " ".join(args.text))
+            print("Đã gửi.")
+        elif args.action == "resolve":
+            desk.resolve(args.target, args.actor)
+            print("Đã đóng ca. Trợ lý tự động trả lời lại hội thoại này.")
+        elif args.action == "brief":
+            case = next((c for c in desk.cases() if c.case_id == args.target), None)
+            if case is None:
+                raise DeskError(f"Không có ca {args.target}.")
+            print(
+                write_brief(
+                    app.agent, case, app.session(case.customer_id, case.thread_id, args.as_of)
+                )
+            )
+    finally:
+        app.close()
+    return 0
+
+
+# --- developers ---
+
+
+def sessions(args) -> int:
+    from gomay.harness.session import SessionStore
+
+    for s in SessionStore(args.home / "threads").list():
+        print(f"{s.thread_id:24} {s.turns:3} lượt  ${s.usage.cost_usd:.4f}  {s.title}")
+    return 0
+
+
+def trace(args) -> int:
+    from gomay.harness.session import SessionStore
+
+    _print_trace(SessionStore(args.home / "threads").load(args.thread_file).events)
+    return 0
+
+
+def _print_trace(events: list[LogEvent]) -> None:
+    for event in events:
+        if event.type == "user.message":
+            print(f"\n{BOLD}Khách:{RESET} {event.data['content']}")
+        elif event.type == "turn.completed":
+            print(f"{BOLD}Shop:{RESET} {event.data['answer']}")
+        show_step(event)
+
+
+def search(args) -> int:
+    policies = Policies(variant=args.variant)
+    draft, found = answer(policies.search_policy, args.query, args.sku)
+    print(f"{draft.message}\n")
+    for passage in found.passages:
+        chunk = policies.open(passage.chunk_id)
+        print(
+            f"[{passage.chunk_id}] {passage.content}\n{DIM}    data/policies/{chunk.source}{RESET}"
+        )
+    return 0
+
+
+def compare_runs(args) -> int:
+    print(render(compare(load_rag(args.base), load_rag(args.rerank))))
+    return 0
+
+
+def expand(args) -> int:
+    from gomay.knowledge.expand import build_questions, save_questions
+    from gomay.knowledge.retrieval import POLICY_DIR
+
+    built = build_questions(Policies(embedders=[]).index, ModelCall(model_from_env()))
+    path = save_questions(POLICY_DIR, built)
+    print(f"{sum(len(e['questions']) for e in built.values())} cách hỏi → {path}")
+    return 0
+
+
+def evaluate(args) -> int:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .evaluate import load_cases, run_case
+
+    model = model_from_env()
+    cases = [c for c in load_cases() if not args.case or c["id"] in args.case]
+    jobs = [(case, trial) for case in cases for trial in range(1, args.trials + 1)]
+
+    def run(job):
+        case, trial = job
+        return run_case(
+            case, model, variant=args.variant, use_mcp=args.mcp, runs=args.out, label=f"t{trial}"
+        )
+
+    with ThreadPoolExecutor(args.jobs) as pool:
+        trials = list(pool.map(run, jobs))
+    steady = 0
+    for case in cases:
+        mine = [t for t in trials if t.case_id == case["id"]]
+        good = sum(t.passed for t in mine)
+        steady += good == len(mine)
+        print(f"{case['id']}  {good}/{len(mine)}  {case['category']}")
+        for problem in sorted({f for t in mine for f in t.failures}):
+            print(f"      {problem}")
+    cost = sum(t.cost_usd for t in trials)
+    lost = sum(not t.valid for t in trials)
+    if lost:
+        print(f"{lost} lượt KHÔNG TÍNH ĐƯỢC vì model không phản hồi. Chạy lại trước khi báo số.")
+    print(
+        f"{sum(t.passed for t in trials)}/{len(trials)} lượt đạt · {steady}/{len(cases)} ca đạt mọi lượt · "
+        f"{model.info.name} · {args.variant} · ${cost:.4f}"
+    )
+    return 0 if all(t.passed for t in trials) else 1
+
+
+def seed(args) -> int:
+    from .shop.store import ShopStore
+
+    store = ShopStore(args.home / "shop.db")
+    store.reset_fixture("demo", None)
+    data = store.snapshot()
+    print(
+        f"Đã đặt lại {len(data['orders'])} đơn và {len(data['inventory'])} mã hàng trong {args.home}."
+    )
+    return 0
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(prog="gomay.helpdesk", description="Trợ lý cửa hàng Gõ Mây")
+    root.add_argument("--home", type=Path, default=HOME, help="Thư mục dữ liệu chạy")
+    root.add_argument("--variant", choices=["base", "rerank"], default="rerank")
+    root.add_argument("--mcp", action="store_true", help="Gọi cửa hàng qua MCP")
+    root.add_argument("--as-of", type=_time, help="Giờ giả lập, ví dụ 2026-12-17T09:00")
+    commands = root.add_subparsers(dest="command", required=True)
+
+    def add(name: str, run, help: str) -> argparse.ArgumentParser:
+        command = commands.add_parser(name, help=help)
+        command.set_defaults(run=run)
+        return command
+
+    for name, run, text in (("chat", chat, "Trò chuyện nhiều lượt"), ("ask", ask, "Hỏi một câu")):
+        command = add(name, run, text)
+        command.add_argument("--customer", default="C01")
+        command.add_argument("--thread")
+        command.add_argument("--steps", action="store_true", help="Hiện từng bước xử lý")
+        if name == "ask":
+            command.add_argument("message")
+    command = add("staff", staff, "Duyệt yêu cầu và nhận ca")
+    command.add_argument(
+        "action",
+        choices=[
+            "list",
+            "approve",
+            "reject",
+            "revise",
+            "resume",
+            "claim",
+            "reply",
+            "resolve",
+            "brief",
+        ],
+    )
+    command.add_argument("target", nargs="?", help="Mã yêu cầu R… hoặc mã ca H…")
+    command.add_argument("text", nargs="*")
+    command.add_argument(
+        "--actor", required=True, help="Mã nhân viên trong data/helpdesk/staff.json"
+    )
+    command.add_argument("--steps", action="store_true")
+    add("sessions", sessions, "Liệt kê hội thoại")
+    add("trace", trace, "Xem lại từng bước").add_argument("thread_file", help="Ví dụ C01.T1")
+    command = add("search", search, "Tìm trong tài liệu, không cần model")
+    command.add_argument("query")
+    command.add_argument("--sku")
+    command = add("compare", compare_runs, "Đối chiếu truy xuất của hai bản đo")
+    command.add_argument("base", type=Path)
+    command.add_argument("rerank", type=Path)
+    command = add("eval", evaluate, "Chạy 10 ca nghiệm thu bằng model thật")
+    command.add_argument("--case", action="append")
+    command.add_argument("--trials", type=int, default=3)
+    command.add_argument("--jobs", type=int, default=3)
+    command.add_argument("--out", type=Path, help="Lưu trace và audit vào thư mục này")
+    add("seed", seed, "Đặt lại dữ liệu cửa hàng giả lập")
+    add("expand", expand, "Sinh lại các cách hỏi sau khi sửa tài liệu")
+    return root
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    try:
+        return args.run(args)
+    except Refused as error:
+        print(REFUSED.get(str(error), str(error)), file=sys.stderr)
+        return 2
+    except (ConfigError, DeskError, SessionError, ModelError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 2

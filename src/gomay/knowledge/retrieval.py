@@ -13,16 +13,18 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
 from gomay.contracts.knowledge import Passage
 
-from .concepts import find_concepts
+from .concepts import SCOPES, SYMPTOMS, find_concepts
 from .embedding import Embedder, cosine, embedders_from_env
+from .expand import load_questions
 from .rerank import rerank
-from .safety import find_private, strip_instructions
+from .safety import ORDER_ID, find_instruction, find_private, has_live_data, strip_instructions
 from .text import find_skus, folded_words, has_accents, words
 
 Variant = Literal["base", "rerank"]
@@ -39,7 +41,6 @@ MIN_COVERAGE = 0.34
 _TAG_LINE = re.compile(r"(?:`[a-z_]+: [^`]+`\s*)+")
 _TAG = re.compile(r"`([a-z_]+): ([^`]+)`")
 _HEADER = re.compile(r"# (?P<title>.+?) · (?P<version>v[0-9]+)$")
-_ORDER_ID = re.compile(r"\bGM[0-9]{4}\b", re.I)
 _CHUNK_TAGS = {"sku", "symptom", "step", "scope", "after"}
 
 # Function words, folded. Content words that only look like these keep their signal in bigrams.
@@ -57,6 +58,7 @@ class Chunk:
     source: str
     tags: dict[str, str] = field(default_factory=dict)
     concepts: frozenset[str] = frozenset()
+    questions: tuple[str, ...] = ()
 
     @property
     def text(self) -> str:
@@ -83,7 +85,7 @@ class BM25:
         self.k1, self.b = k1, b
         self.rows = [Counter(tokenize(d)) for d in documents]
         self.sizes = [sum(r.values()) for r in self.rows]
-        self.mean = sum(self.sizes) / len(self.sizes) if self.sizes else 1.0
+        self.mean = sum(self.sizes) / len(self.sizes) if any(self.sizes) else 1.0
         seen = Counter(t for r in self.rows for t in r)
         total = len(documents)
         self.idf = {t: math.log(1 + (total - n + 0.5) / (n + 0.5)) for t, n in seen.items()}
@@ -93,7 +95,9 @@ class BM25:
         row, size = self.rows[index], self.sizes[index]
         norm = self.k1 * (1 - self.b + self.b * size / self.mean)
         return sum(
-            self.idf[t] * row[t] * (self.k1 + 1) / (row[t] + norm) for t in set(query) if t in row
+            self.idf[t] * row[t] * (self.k1 + 1) / (row[t] + norm)
+            for t in dict.fromkeys(query)
+            if t in row
         )
 
     def coverage(self, query: list[str], index: int) -> float:
@@ -101,6 +105,38 @@ class BM25:
         wanted = {t: self.idf.get(t, self.unseen) for t in query if "_" not in t and t[0] != "="}
         total = sum(wanted.values())
         return sum(w for t, w in wanted.items() if t in self.rows[index]) / total if total else 0.0
+
+
+def _tags(line: str, location: str) -> dict[str, str]:
+    entries = _TAG.findall(line)
+    if not _TAG_LINE.fullmatch(line) or len(entries) != len(dict(entries)):
+        raise ValueError(f"{location} · Nhãn trùng hoặc sai định dạng.")
+    return dict(entries)
+
+
+def _validate_tags(key: str, tags: dict[str, str], text: str) -> None:
+    if unknown := tags.keys() - _CHUNK_TAGS:
+        raise ValueError(f"{key} · Nhãn chưa hỗ trợ: {', '.join(sorted(unknown))}.")
+    sku = tags.get("sku")
+    models = set(find_skus(text))
+    if (sku and (not re.fullmatch(r"[A-Z]{2}[0-9]{2}", sku) or models - {sku})) or (
+        not sku and len(models) == 1
+    ):
+        raise ValueError(f"{key} · Mã sản phẩm không khớp với đoạn.")
+    if tags.keys() - {"sku"} and (
+        tags.get("symptom") not in SYMPTOMS
+        or not re.fullmatch("[a-z_]+", tags.get("step", ""))
+        or ("scope" in tags and tags["scope"] not in SCOPES)
+    ):
+        raise ValueError(f"{key} · Nhãn hướng dẫn không hợp lệ.")
+
+
+def in_scope(passage: Passage, scope: set[str]) -> bool:
+    if passage.sku:
+        return passage.sku in scope
+    # Shared compatibility tables explicitly name all the models they cover.
+    models = set(find_skus(passage.content))
+    return not models or scope <= models
 
 
 def load_chunks(directory: Path, as_of: dt.date | None = None) -> tuple[list[Chunk], dict]:
@@ -114,14 +150,20 @@ def load_chunks(directory: Path, as_of: dt.date | None = None) -> tuple[list[Chu
         header = _HEADER.fullmatch(title_line.strip())
         if not header:
             raise ValueError(f"{file.name} · Dòng đầu cần dạng `# Tên · v1`.")
-        about = dict(_TAG.findall("\n".join(rest)))
-        if (
-            about.get("status", "active") != "active"
-            or about.get("audience", "customer") != "customer"
-        ):
+        about = _tags("\n".join(rest).strip(), file.name)
+        if about.keys() != {"status", "audience", "effective"} or not sections:
+            raise ValueError(f"{file.name} · Thiếu đoạn hoặc sai nhãn tài liệu.")
+        if about["status"] != "active" or about["audience"] != "customer":
             continue
-        if as_of and "effective" in about and dt.date.fromisoformat(about["effective"]) > as_of:
+        try:
+            effective = dt.date.fromisoformat(about["effective"])
+        except ValueError as err:
+            raise ValueError(f"{file.name} · Ngày hiệu lực không hợp lệ.") from err
+        if effective > (as_of or dt.date.today()):
             continue
+        title = header["title"]
+        if has_live_data(title) or find_private(title) or find_instruction(title):
+            raise ValueError(f"{file.name} · Tiêu đề không hợp lệ.")
         line = head.count("\n") + 2
         for number, section in enumerate(sections, 1):
             source, line = f"{file.name}:{line}", line + section.count("\n") + 1
@@ -132,17 +174,18 @@ def load_chunks(directory: Path, as_of: dt.date | None = None) -> tuple[list[Chu
             seen.add(key)
             first, _, after = body.strip().partition("\n")
             tags = {}
-            if _TAG_LINE.fullmatch(first.strip()):
-                tags, body = dict(_TAG.findall(first)), after
-            if unknown := tags.keys() - _CHUNK_TAGS:
-                raise ValueError(f"{key} · Nhãn chưa hỗ trợ: {', '.join(sorted(unknown))}.")
-            if _ORDER_ID.search(body) or find_private(body):
-                raise ValueError(f"{key} · Không lập chỉ mục mã đơn hoặc dữ liệu cá nhân.")
+            if first.startswith("`"):
+                tags, body = _tags(first.strip(), key), after
+            if not body.strip() or re.search(r"`[a-z_]+:", body):
+                raise ValueError(f"{key} · Đoạn trống hoặc nhãn sai vị trí.")
+            if has_live_data(body) or find_private(body):
+                raise ValueError(f"{key} · Không lập chỉ mục mã đơn, tồn kho hoặc dữ liệu cá nhân.")
             cleaned = strip_instructions(body)
             if cleaned.removed:
                 removed[key] = cleaned.removed
             if not cleaned.text:
                 continue
+            _validate_tags(key, tags, cleaned.text)
             passage = Passage(
                 chunk_id=key,
                 version=header["version"],
@@ -150,11 +193,18 @@ def load_chunks(directory: Path, as_of: dt.date | None = None) -> tuple[list[Chu
                 sku=tags.pop("sku", None),
             )
             # The title names the topic that a short passage leaves out: "Đổi trả" for "7 ngày".
-            concepts = {*find_concepts(f"{header['title']}. {passage.content}")}
+            concepts = set(find_concepts(f"{title}. {passage.content}"))
             if "symptom" in tags:
                 concepts.add(tags["symptom"])
-            chunks.append(Chunk(passage, header["title"], source, tags, frozenset(concepts)))
-    return chunks, removed
+            chunks.append(Chunk(passage, title, source, tags, frozenset(concepts)))
+    questions = load_questions(
+        directory,
+        {c.passage.chunk_id: c.passage.content for c in chunks},
+        {c.passage.chunk_id: c.passage.sku for c in chunks},
+    )
+    return [
+        replace(c, questions=tuple(questions.get(c.passage.chunk_id, ()))) for c in chunks
+    ], removed
 
 
 class Policies:
@@ -172,9 +222,12 @@ class Policies:
         self.by_id = {c.passage.chunk_id: c for c in self.index}
         self.embedders = embedders_from_env() if embedders is None else embedders
         self.reranker = reranker
-        documents = [c.text for c in self.index]
-        self.bm25 = BM25(documents)
-        self.vectors = [e.fit(documents) for e in self.embedders]
+        # One lexical document per passage, one vector per phrasing. A question is close to a passage
+        # when it is close to any single way of asking for it.
+        self.bm25 = BM25([" ".join([c.text, *c.questions]) for c in self.index])
+        views = [(i, text) for i, c in enumerate(self.index) for text in (c.text, *c.questions)]
+        self.owners = [i for i, _ in views]
+        self.vectors = [e.fit([text for _, text in views]) for e in self.embedders]
 
     @property
     def embedding_model_id(self) -> str:
@@ -206,10 +259,8 @@ class Policies:
     def candidates(self, query: str, sku: str | None) -> list[Chunk]:
         """Fused candidates in base order. Both variants rank exactly this list."""
         scope = {sku} if sku else set(find_skus(query))
-        query = _ORDER_ID.sub(" ", query)  # Orders are never in the index.
-        allowed = [
-            i for i, c in enumerate(self.index) if c.passage.sku is None or c.passage.sku in scope
-        ]
+        query = ORDER_ID.sub(" ", query)  # Orders are never in the index.
+        allowed = [i for i, c in enumerate(self.index) if in_scope(c.passage, scope)]
         tokens = tokenize(query)
         asked = set(find_concepts(query))
         # Sharing a common word such as "thời" is not evidence. A known concept is.
@@ -221,7 +272,10 @@ class Policies:
         rankings = [lexical]
         for embedder, vectors in zip(self.embedders, self.vectors):
             target = embedder.embed(query)
-            near = {i: cosine(target, vectors[i]) for i in allowed}
+            near = dict.fromkeys(allowed, 0.0)
+            for owner, vector in zip(self.owners, vectors):
+                if owner in near:
+                    near[owner] = max(near[owner], cosine(target, vector))
             rankings.append({i: s for i, s in near.items() if s >= embedder.floor})
         fused: Counter = Counter()
         for scores in rankings:
@@ -234,9 +288,13 @@ class Policies:
         found = self.candidates(query, sku)
         if self.variant == "rerank":
             ranked = self.reranker(query, sku, list(found))
-            if sorted(c.passage.chunk_id for c in ranked) != sorted(
-                c.passage.chunk_id for c in found
-            ):
+            if Counter(c.passage for c in ranked) != Counter(c.passage for c in found):
                 raise ValueError("Bước xếp hạng lại chỉ được đổi thứ tự ứng viên.")
             found = ranked
         return [c.passage for c in found[:TOP_K]]
+
+
+@lru_cache(maxsize=1)
+def default_policies() -> Policies:
+    """Approved documents and their tags. Built without vectors because it only answers lookups."""
+    return Policies(embedders=[])
