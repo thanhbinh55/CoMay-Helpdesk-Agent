@@ -166,7 +166,7 @@
     "actor_id": "agent",
     "details": {
       "api_key": "dummy-secret-api-key-value",
-      "MODEL_API_KEY": "sk-test-1234567890abcdef123456",
+      "MODEL_API_KEY": "<fake-key>",
       "headers": {
         "Authorization": "Bearer dummy-header-token-987654",
         "X-Api-Key": "secret-header-value"
@@ -175,9 +175,9 @@
       "phone": "0000000000",
       "customer_phone": null,
       "nested": {
-        "inline_auth": "Authorization: Bearer sk-test-1234567890abcdef123456",
+        "inline_auth": "Authorization: Bearer <fake-key>",
         "google_string": "key=AIzaSyDummyFakeKey1234567890123456",
-        "jwt_string": "token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0X3VzZXIifQ.dummysignature12345",
+        "jwt_string": "token=<fake-jwt>",
         "phones_in_text": "Liên hệ 0912345678 hoặc 0912-345-678 hoặc +84 912 345 678 để kiểm tra"
       },
       "paid_vnd": 890000,

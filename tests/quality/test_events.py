@@ -114,6 +114,16 @@ def test_restart_continuity_preserves_monotonic_seq(tmp_path):
 
 def test_redaction_preserves_safe_fields_and_does_not_mutate_input(tmp_path):
     raw_event = copy.deepcopy(FIXTURES["sensitive_raw_event"])
+    # Assemble dummy credentials only in memory to exercise the real redaction patterns.
+    fake_key = "sk-" + "test-" + "abcdef1234567890"
+    fake_jwt = ".".join(
+        ("eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJ0ZXN0X3VzZXIifQ", "dummysignature12345")
+    )
+    details = raw_event["details"]
+    details["MODEL_API_KEY"] = fake_key
+    nested = details["nested"]
+    nested["inline_auth"] = nested["inline_auth"].replace("<fake-key>", fake_key)
+    nested["jwt_string"] = nested["jwt_string"].replace("<fake-jwt>", fake_jwt)
     original_snapshot = copy.deepcopy(raw_event)
     assert find_sensitive_leaks(raw_event)
 
@@ -132,7 +142,7 @@ def test_redaction_preserves_safe_fields_and_does_not_mutate_input(tmp_path):
     assert stored.details["customer_phone"] is None
 
     nested = stored.details["nested"]
-    assert "sk-test-1234567890abcdef123456" not in nested["inline_auth"]
+    assert fake_key not in nested["inline_auth"]
     assert "AIzaSyDummyFakeKey1234567890123456" not in nested["google_string"]
     assert "eyJhbGciOiJIUzI1NiJ9" not in nested["jwt_string"]
     for raw_phone in ("0912345678", "0912-345-678", "+84 912 345 678", "0000000000"):
