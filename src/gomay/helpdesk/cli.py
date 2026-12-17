@@ -150,6 +150,9 @@ def chat(args) -> int:
         try:
             turn = app.graph.run_turn(session(), text, signal=signal)
             print(f"\n{BOLD}Shop:{RESET} {turn.message}\n{DIM}[{turn.status}]{RESET}")
+        except ConnectionError:
+            print("Mất kết nối cửa hàng. Kiểm tra phiếu trước khi thử lại.", file=sys.stderr)
+
         except (SessionError, ValueError) as error:
             print(f"\n{error}")
         print("Bạn: ", end="", flush=True)
@@ -179,7 +182,12 @@ def chat(args) -> int:
             if text.startswith("/"):
                 if text in ("/quit", "/exit"):
                     break
-                _command(app, session(), text)
+                try:
+                    _command(app, session(), text)
+                except (SessionError, ValueError, ModelError) as exc:
+                    print(str(exc), file=sys.stderr)
+                except ConnectionError:
+                    print("Mất kết nối cửa hàng. Hãy thử lại sau.", file=sys.stderr)
                 continue
             signal = AbortSignal()
             worker = threading.Thread(target=respond, args=(text,), daemon=True)
@@ -749,6 +757,10 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     try:
         return args.run(args)
+    except ConnectionError:
+        print("Mất kết nối cửa hàng. Kiểm tra trạng thái trước khi thử lại.", file=sys.stderr)
+        return 2
+
     except Refused as error:
         print(REFUSED.get(str(error), str(error)), file=sys.stderr)
         return 2

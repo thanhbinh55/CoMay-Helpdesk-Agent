@@ -57,3 +57,13 @@ def test_trace_filters_to_a_turn_without_printing_conversation(tmp_path, capsys)
     out = capsys.readouterr()
     assert "nội dung khách" not in out.out + out.err and "bước" in out.err
     assert cli.main([*command, "7"]) == 2
+
+
+def test_disconnected_command_does_not_leak_transport_internals(monkeypatch, capsys):
+    def unavailable(*args, **kwargs):
+        raise ConnectionError("raw-transport-canary")
+
+    monkeypatch.setattr(cli, "_app", unavailable)
+    assert cli.main(["ask", "hi"]) == 2
+    output = capsys.readouterr().err
+    assert "Mất kết nối" in output and "canary" not in output
