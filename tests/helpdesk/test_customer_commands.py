@@ -33,3 +33,22 @@ def test_usage_is_read_only_and_survives_restart(tmp_path, session, capsys):
     fresh = app_at(tmp_path)
     _command(fresh, session, "/usage")
     assert "1 lượt" in capsys.readouterr().out and not fresh.agent.model.calls
+
+
+def test_history_only_shows_final_answers_not_bad_drafts(tmp_path, session, capsys):
+    from gomay.models.scripted import call, say
+
+    from .scripts import PASS, POLICY, plan, search
+
+    app = app_at(
+        tmp_path,
+        plan("policy", "explain_policy"),
+        call(search()),
+        say(POLICY.replace("7 ngày", "30 ngày")),
+        say(POLICY),
+        PASS,
+    )
+    app.graph.run_turn(session, "Đổi hàng trong bao lâu?")
+    _command(app, session, "/history")
+    text = capsys.readouterr().out
+    assert "7 ngày" in text and "30 ngày" not in text
