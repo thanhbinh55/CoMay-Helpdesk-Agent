@@ -37,7 +37,7 @@ from .checks import AnswerCheck, AskBack, Verifier
 from .desk import StaffDesk
 from .events import EventSink
 from .host import Host, Shop
-from .policy import Authority, WriteIntent
+from .policy import Authority, WriteIntent, requested_writes
 from .prompts import SYSTEM
 from .remember import MemoryPlugin, SkillActivation, SupportCase
 from .review import Reviewer
@@ -100,10 +100,7 @@ class Cancellation(Plugin):
         waiting = pending_approvals(run.session)
         if not waiting:
             return None
-        asks_write = host.triage and any(
-            s.op in ("exchange", "refund", "ticket") for s in host.triage.steps
-        )
-        if not wants_cancel(text) and not asks_write:
+        if not wants_cancel(text) and not requested_writes(text):
             run.context["waiting_approval"] = [p.request.summary for p in waiting]
             return None
         for pending in waiting:
@@ -203,8 +200,8 @@ class HelpdeskAgent:
                     max_session_cost_usd=limits.max_session_cost_usd,
                 ),
                 Authority(),
-                TriagePlugin(),
                 Cancellation(lambda thread, rid, who: AgentLoop.cancel(thread, rid, actor=who)),
+                TriagePlugin(),
                 SupportCase(),
                 MemoryPlugin(self.memory, model_call),
                 SkillActivation(self.library),
@@ -241,6 +238,13 @@ class HelpdeskAgent:
     def resume(self, session: Session, approval: Approval) -> Turn:
         """Record a staff decision and continue the waiting thread. Never reachable by a customer."""
         with self._thread(session) as thread:
+            frozen = self.desk.unsettled_request(session.customer_id)
+            if frozen and frozen != approval.request_id and approval.decision == "approve":
+                return Turn(
+                    status="HUMAN_PENDING",
+                    request_id=frozen,
+                    message=f"Yêu cầu {frozen} đang chờ đối soát nên chưa thể ghi thêm.",
+                )
             self.shop.record_decision(session, approval)
             session = session.model_copy(update={"as_of": max(session.as_of, approval.at)})
             outcome = {

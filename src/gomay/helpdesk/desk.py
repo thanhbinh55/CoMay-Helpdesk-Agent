@@ -91,9 +91,17 @@ class StaffDesk:
                         body,
                     ),
                 )
-            elif summary not in row["summary"]:
-                joined = f"{row['summary']}\n{summary}"
-                db.execute("UPDATE cases SET summary=? WHERE id=?", (joined, row["id"]))
+            else:
+                joined = (
+                    row["summary"] if summary in row["summary"] else f"{row['summary']}\n{summary}"
+                )
+                saved = json.loads(row["details"])
+                if details.get("request_id"):
+                    saved["request_id"] = details["request_id"]
+                db.execute(
+                    "UPDATE cases SET summary=?, details=? WHERE id=?",
+                    (joined, json.dumps(saved, ensure_ascii=False), row["id"]),
+                )
             return _case(self._open_row(db, session))
 
     def current(self, session: Session) -> Case | None:

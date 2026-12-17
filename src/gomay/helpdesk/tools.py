@@ -46,7 +46,7 @@ from .shop.specs import TOOL_SPECS
 class ReturnArgs(BaseModel):
     """One flat shape for the model. The contract's refund and exchange types are built from it."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     order_id: OrderId
     action: str = Field(
         pattern="^(refund|exchange)$", description="refund là hoàn tiền, exchange là đổi"
@@ -114,18 +114,14 @@ def _ticket_call(args: TicketArgs, call_id: str) -> TicketCall:
 
 def _return_call(args: ReturnArgs, call_id: str) -> ReturnCall:
     if args.action == "refund":
-        if args.amount_vnd is None:
-            raise ToolError(
-                "INVALID_ARGUMENT", "Cần amount_vnd đúng số tiền đã trả. Tra đơn để lấy số này."
-            )
+        if args.amount_vnd is None or args.sku is not None:
+            raise ToolError("INVALID_ARGUMENT", "Hoàn đúng amount_vnd đã trả, không gửi sku.")
         values = RefundArgs(
             order_id=args.order_id, action="refund", amount_vnd=args.amount_vnd, sku=None
         )
     else:
-        if args.sku is None:
-            raise ToolError(
-                "INVALID_ARGUMENT", "Cần sku đúng mã hàng trong đơn. Tra đơn để lấy mã này."
-            )
+        if args.sku is None or args.amount_vnd is not None:
+            raise ToolError("INVALID_ARGUMENT", "Đổi đúng sku trong đơn, không gửi amount_vnd.")
         values = ExchangeArgs(
             order_id=args.order_id, action="exchange", amount_vnd=None, sku=args.sku
         )

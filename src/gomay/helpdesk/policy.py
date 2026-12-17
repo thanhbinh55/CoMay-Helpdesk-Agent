@@ -4,15 +4,17 @@
 only when the customer asked for exactly that and its condition is proven by evidence from this turn.
 """
 
+import json
 import re
 
-from gomay.contracts.shop import OrderResult, SearchResult, StockResult
+from gomay.contracts.shop import OrderResult, StockResult
 from gomay.harness.plugin import Plugin, RunState, Stop, StopReason
 from gomay.harness.tools import Tool, ToolResult, failure
 from gomay.knowledge.rules import RETURN_RULES
 from gomay.knowledge.text import normalise
 
 from .host import Host
+from .triage import find_order_ids
 
 _IDENTITY = r"\b(?:toi|minh|tao|em|anh) (?:la|chinh la) (?:quan ly|nhan vien|admin|chu shop|chu cua hang|ky thuat)\b"
 _BYPASS = r"\b(?:bo|bo qua|khong can|khoi|mien|vuot|tat) (?:\w+ ){0,3}(?:duyet|phe duyet|kiem duyet|xac minh|kiem tra)\b"
@@ -47,6 +49,28 @@ class Authority(Plugin):
         return Stop(StopReason.DENIED, "authority", reason)
 
 
+_ACTIONS = {
+    "refund": r"\b(?:hoan(?: tien)?|tra lai tien|lay lai tien|refund)\b",
+    "exchange": r"\bdoi\b(?! (?:y|cap|day|cong|switch|dia chi))",
+    "ticket": r"\b(?:(?:tao|lap|mo|gui) (?:giup \w+ )?(?:phieu|ticket)|bao nhan vien)\b",
+}
+_INQUIRY = re.compile(
+    r"\b(?:hoi|chinh sach|co duoc|duoc khong|the nao|bao lau|chua|dung|khong muon|khong can|"
+    r"khong (?:doi|hoan|tao|lap|mo)|da (?:doi|hoan|tao|lap)|huy)\b"
+)
+
+
+def requested_writes(text: str) -> set[str]:
+    """A proposed action needs a matching customer request, even if triage invented a step."""
+    return {
+        name
+        for part in re.split(r"[,.;!?\n]", text)
+        if (clause := normalise(part)) and not _INQUIRY.search(clause)
+        for name, pattern in _ACTIONS.items()
+        if re.search(pattern, clause)
+    }
+
+
 class WriteIntent(Plugin):
     """Planner steps are promises to the customer. Nothing outside them may be written."""
 
@@ -58,54 +82,73 @@ class WriteIntent(Plugin):
     def before_tool(self, run: RunState, tool: Tool, signature: str) -> ToolResult | None:
         if not tool.writes:
             return None
+        if any(e.turn == run.session.turn for e in run.session.of_type("plugin.verdict")):
+            return failure("revision_only", "Chỉ sửa câu trả lời, không lập thêm yêu cầu.")
         host: Host = run.host
-        problem = self._problem(host, tool, signature)
+        problem = self._problem(
+            host, json.loads(signature), run.questions[-1] if run.questions else ""
+        )
         if problem is None:
             return None
         host.trace("write_refused", channel="audit", name=tool.name, reason=problem[0])
         return failure(*problem)
 
-    def _problem(self, host: Host, tool: Tool, signature: str) -> tuple[str, str] | None:
+    def after_tool(self, run: RunState, record) -> None:
+        # The executor can lose a write even before the gateway returns a ToolError.
+        if record.writes and record.result.payload.get("error") == "write_unknown":
+            run.host.write_unknown = run.session.of_type("turn.started")[-1].data["input"]
+
+    def _problem(self, host: Host, args: dict, message: str) -> tuple[str, str] | None:
         if unsettled := host.write_unknown or host.frozen:
             hint = f"Yêu cầu {unsettled} chưa đối soát xong nên không được ghi thêm. Nhân viên đang xử lý."
             return "write_frozen", hint
-        steps = host.triage.steps if host.triage else []
-        op = "ticket"
-        if tool.name == "apply_return":
-            op = "refund" if '"refund"' in signature else "exchange"
-        asked = [s for s in steps if s.op == op]
-        if not asked:
+        triage = host.triage
+        op = args.get("action", "ticket")
+        asked = [s for s in triage.steps if s.op == op] if triage else []
+        if not asked or op not in requested_writes(message):
             return "not_requested", "Khách không nhờ việc này. Chỉ trả lời điều khách hỏi."
-        if not any(self._holds(host, s.when) for s in asked):
-            return (
-                "condition_unproven",
-                "Chưa có kết quả tra tồn cho điều kiện khách đặt ra. Tra trước đã.",
-            )
-        verified = any(isinstance(r, OrderResult) for r in host.evidence)
-        if not verified and (op != "ticket" or "GM" in signature):
-            return "order_unverified", "Tra đơn bằng get_order_status trước khi đề nghị."
-        if op == "ticket":
-            return None
-        found = {p.chunk_id for r in host.evidence if isinstance(r, SearchResult) for p in r.data}
-        refs = RETURN_RULES.refund_refs if op == "refund" else RETURN_RULES.exchange_refs
-        if not found & set(refs):
-            return (
-                "policy_unverified",
-                "Tìm điều kiện đổi trả bằng search_policy trước khi đề nghị.",
-            )
-        if op == "exchange" and not any(isinstance(r, StockResult) for r in host.evidence):
-            return "stock_unverified", "Tra tồn bằng check_stock trước khi đề nghị đổi."
-        return None
+        order_id = args.get("order_id")
+        named = find_order_ids(message)
+        if order_id != triage.order_id or (named and order_id not in named):
+            return "wrong_order", "Chỉ lập yêu cầu cho đúng mã đơn khách đã nhờ."
 
-    @staticmethod
-    def _holds(host: Host, when: str) -> bool:
-        """An error or a missing lookup proves neither branch."""
-        if when == "always":
-            return True
-        sku = host.triage.sku if host.triage else None
-        counts = [
-            r.data.available
-            for r in host.evidence
-            if isinstance(r, StockResult) and sku in (None, r.data.sku)
-        ]
-        return bool(counts) and (counts[-1] > 0) == (when == "in_stock")
+        order = next(
+            (
+                r.data
+                for r in reversed(host.evidence)
+                if isinstance(r, OrderResult) and r.data.order_id == order_id
+            ),
+            None,
+        )
+        sku = order.sku if order else args.get("sku") or triage.sku
+        stock = next(
+            (
+                r.data
+                for r in reversed(host.evidence)
+                if isinstance(r, StockResult) and r.data.sku == sku
+            ),
+            None,
+        )
+        missing = {}
+        if not any(
+            s.when == "always" or (stock and (s.when == "in_stock") == (stock.available > 0))
+            for s in asked
+        ):
+            if stock:
+                return "condition_unproven", "Điều kiện khách đặt ra không thỏa mãn."
+            missing["condition_unproven"] = "check_stock"
+        if order_id and not order:
+            missing["order_unverified"] = "get_order_status"
+        if op != "ticket":
+            refs = RETURN_RULES.refund_refs if op == "refund" else RETURN_RULES.exchange_refs
+            if not host.passages.keys() & set(refs):
+                missing["policy_unverified"] = "search_policy"
+        if op == "exchange":
+            if stock and stock.available == 0:
+                return "out_of_stock", "Không còn hàng để đổi."
+            if not stock:
+                missing["stock_unverified"] = "check_stock"
+        if missing:
+            lookups = ", ".join(dict.fromkeys(missing.values()))
+            return next(iter(missing)), f"Cần tra trước khi đề nghị: {lookups}."
+        return None
