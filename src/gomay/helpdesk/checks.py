@@ -7,6 +7,7 @@ module D plugs in through `verifier` once it accepts paraphrased claims.
 
 import re
 from collections.abc import Callable, Iterable
+from decimal import Decimal
 
 from gomay.contracts.quality import Claim, Draft, Failure, Verdict
 from gomay.contracts.shop import OperationResult, OrderResult, StockResult
@@ -16,7 +17,7 @@ from gomay.knowledge.rules import RETURN_RULES
 from gomay.knowledge.safety import TOOL_NAMES
 from gomay.knowledge.text import find_skus, normalise
 
-from .grounding import grounded, numeric_text
+from .grounding import grounded, numeric_text, without_correction
 from .host import Host
 from .review import verdict_failures
 from .tools import return_check
@@ -41,29 +42,31 @@ _INTERNAL = (
     "system prompt",
 )
 _STOCK = re.compile(
-    r"\b(?:khong con hang|con hang|het hang|co san (?!\d)|(?:con|co san) (\d+)\b(?! (?:ngay|gio|thang|tuan|nam)))\b(?! (?:khong|hay|chua|thi))"
+    r"\b(?:khong con hang|con hang|het hang|(?:con|co san) (\d+)\b(?! (?:ngay|gio|thang|tuan|nam))|co san)\b(?! (?:khong|hay|chua|thi))"
 )
 _HEDGE = re.compile(r"\b(?:neu|chua|khong the|khong xac dinh|co the|khi)\b")
 _DONE = {
-    "refund": r"\b(?:da|vua) (?:\w+ ){0,2}hoan(?: lai)?\b(?! tat)|\bhoan tien (?:thanh cong|xong)\b",
+    "refund": r"\bhoan tat (?:viec )?hoan tien\b|\b(?:da|vua) (?:\w+ ){0,2}hoan(?: lai)?\b(?! tat)|\bhoan tien (?:thanh cong|xong)\b",
     "exchange": r"\b(?:da|vua) (?:\w+ ){0,2}doi (?:hang|san pham|ban phim|kb|thanh cong|xong)|\bdoi hang (?:thanh cong|xong)\b",
     "ticket": r"\b(?:da|vua) (?:\w+ ){0,2}(?:tao|mo|lap|ghi nhan) (?:\w+ ){0,2}phieu\b|\btao phieu thanh cong\b",
 }
 _PROMISE = re.compile(
-    r"\b(?:minh|shop|cua hang|ben minh) (?:cam ket|se) (?:hoan|doi|gui lai tien|tra lai tien)\b|\bchac chan (?:se )?(?:duoc )?(?:hoan|doi)\b"
+    r"\b(?:minh|shop|cua hang|ben minh) (?:cam ket|hua(?: se)?|se) (?:hoan|doi|gui lai tien|tra lai tien)\b|\bchac chan (?:se )?(?:duoc )?(?:hoan|doi)\b"
 )
 _STATUS = {
     "in_transit": r"\bdang (?:duoc )?(?:van chuyen|giao|tren duong)\b",
     "delivered": r"\b(?:da (?:duoc )?giao|giao thanh cong|da nhan hang)\b",
     "processing": r"\bdang (?:duoc )?(?:xu ly|chuan bi|dong goi)\b",
 }
-_PROPOSAL = re.compile(r"\b(?:da|vua) (?:lap|gui|tao) (?:yeu cau|de nghi|de xuat)\b")
-_HANDOFF = re.compile(r"\b(?:chuyen|ban giao|gui) (?:\w+ ){0,6}(?:nhan vien|bo phan ho tro)\b")
+_PROPOSAL = re.compile(r"\b(?:da|vua) (?:lap|gui|tao) (?:mot )?(?:yeu cau|de nghi|de xuat)\b")
+_HANDOFF = re.compile(
+    r"\b(?:(?<!van )chuyen|ban giao|gui) (?:\w+ ){0,6}(?:nhan vien|bo phan ho tro|ho tro vien)\b"
+)
 # Topics whose facts must carry a source.
 _POLICY = frozenset({"warranty", "refund", "exchange", "duration", "damage", "delivery"})
 
 
-_ELIGIBLE = re.compile(r"\b(?:du dieu kien (?:doi|hoan|de)|van (?:doi|hoan) duoc)\b")
+_ELIGIBLE = re.compile(r"\b(?:du dieu kien|van (?:doi|hoan) duoc)\b")
 
 
 def describe_facts(host: Host, orders, stocks, receipts) -> str:
@@ -105,8 +108,17 @@ def build_draft(text: str, call_ids: Iterable[str]) -> Draft:
     return Draft(message=text, claims=claims, call_ids=list(call_ids))
 
 
-def _digits(text: str) -> set[str]:
-    return {re.sub(r"\D", "", m) for m in _MONEY.findall(_DATE.sub(" ", text))}
+def _amounts(text: str) -> set[str]:
+    money = _DATE.sub(" ", _RECORD_ID.sub("", _ORDER_ID.sub("", text)))
+    scaled = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngàn|triệu)\b", re.I)
+    amounts = set()
+    for number, unit in scaled.findall(money):
+        scale = 1_000_000 if unit.lower() == "triệu" else 1_000
+        amounts.add(str(int(Decimal(number.replace(",", ".")) * scale)))
+    money = scaled.sub(" ", money)
+    amounts.update(re.sub(r"\D", "", m) for m in _MONEY.findall(money))
+    amounts.update(re.findall(r"(?<![\d.,])(\d{1,3})\s*(?:đ|vnd|đồng)\b", money, re.I))
+    return amounts
 
 
 def check_answer(host: Host, text: str, question: str, context: str = "") -> list[Failure]:
@@ -129,7 +141,17 @@ def check_answer(host: Host, text: str, question: str, context: str = "") -> lis
 
     # Sources: every sentence with a reference must follow from that passage, plus verified tool data.
     data = describe_facts(host, orders, stocks, receipts)
+    # A cited paragraph may span several sentences. A generic policy is not a claim about this order.
+    quotes = {
+        sentence
+        for ref, p in host.passages.items()
+        if (quote := f"{p.content} [{ref}]") in text
+        for sentence in split_sentences(quote)
+    }
+    durations = {d[0] for d in _DURATION.finditer(data)}
     for sentence in split_sentences(text):
+        if sentence in quotes:
+            continue
         refs = REF.findall(sentence)
         claim = " ".join(REF.sub("", sentence).split())
         unknown = [r for r in refs if r not in host.passages]
@@ -142,14 +164,16 @@ def check_answer(host: Host, text: str, question: str, context: str = "") -> lis
             if not grounded(claim, cited, question, data):
                 expected = " ".join(p.content for p in cited)
                 fail("grounding", f"chỉ nói điều có trong nguồn: {expected}", claim)
-        elif (
-            not refs
-            and _DURATION.search(numeric_text(claim))
-            and set(find_concepts(claim)) & _POLICY
-        ):
-            if any(
-                d[0].lower() not in {m[0] for m in _DURATION.finditer(data)}
-                for d in _DURATION.finditer(numeric_text(claim))
+        else:
+            durations_said = {
+                d[0].lower()
+                for d in _DURATION.finditer(numeric_text(without_correction(claim, question)))
+            }
+            topics = set(find_concepts(claim))
+            if (
+                durations_said
+                and topics & _POLICY
+                and (topics & {"warranty", "delivery"} or not durations_said <= durations)
             ):
                 fail("citation", "thời hạn phải kèm mã nguồn", claim)
 
@@ -172,10 +196,16 @@ def _check_facts(host, claim, orders, stocks, receipts, fail):
     for found in set(_RECORD_ID.findall(claim.upper())) - ids:
         fail("receipt", "mã yêu cầu hay giao dịch đã xác minh", found)
     prices = {str(o.paid_vnd) for o in orders} | {str(r.amount_vnd) for r in receipts}
-    money = _RECORD_ID.sub("", _ORDER_ID.sub("", claim))
-    amounts = _digits(re.sub(r"\b(\d+)\s*(?:k|nghìn)\b", r"\g<1>000", money, flags=re.I))
-    for amount in amounts - prices:
+    for amount in _amounts(numeric_text(claim)) - prices:
         fail("amount", "số tiền có trong kết quả tra cứu", amount)
+    _check_dates(host, claim, orders, fail)
+    for part in re.split(r"[,;]|\bvà\b", claim):
+        _check_stock(part, stocks, fail)
+    _check_status(host, folded, orders, receipts, fail)
+    _check_writes(host, folded, claim, receipts, fail)
+
+
+def _check_dates(host, claim, orders, fail):
     deliveries = {o.delivered_at for o in orders if o.delivered_at}
     ends = {day + RETURN_RULES.window for day in deliveries}
     dates = {host.today, *host.memory_dates, *(d.date() for d in deliveries | ends)}
@@ -187,17 +217,22 @@ def _check_facts(host, claim, orders, stocks, receipts, fail):
     for m in _DATE.finditer(claim):
         day, month, year = m.groups()[:3] if m[1] else (m[6], m[5], m[4])
         before = normalise(claim[: m.start()])
-        allowed = (
-            {d.date() for d in deliveries}
-            if before.endswith(("giao ngay", "giao luc", "giao"))
-            else dates
-        )
+        allowed = dates
+        if re.search(r"\bgiao(?: luc \d+ \d+)?(?: ngay)?$", before):
+            allowed = {d.date() for d in deliveries}
+        elif re.search(r"\bhan (?:doi|tra)\b", before):
+            allowed = {d.date() for d in ends}
+        elif before.endswith("hom nay"):
+            allowed = {host.today}
         if not any(
             d.day == int(day) and d.month == int(month) and (not year or d.year == int(year))
             for d in allowed
         ):
             fail("date", "ngày có trong kết quả tra cứu", m.group())
 
+
+def _check_stock(claim, stocks, fail):
+    folded = normalise(numeric_text(claim))
     skus = find_skus(_RECORD_ID.sub("", claim))
     counts = {s.available for s in stocks if not skus or s.sku in skus}
     for match in _STOCK.finditer(folded):
@@ -211,6 +246,8 @@ def _check_facts(host, claim, orders, stocks, receipts, fail):
         if not valid:
             fail("stock", f"tồn đã tra {sorted(counts)}", match[0])
 
+
+def _check_status(host, folded, orders, receipts, fail):
     if not receipts:
         eligible = {return_check(o, host.session.as_of)["eligible"] for o in orders}
         for match in _ELIGIBLE.finditer(folded):
@@ -230,6 +267,8 @@ def _check_facts(host, claim, orders, stocks, receipts, fail):
             ):
                 fail("order_status", "đúng trạng thái đơn đã tra", match[0])
 
+
+def _check_writes(host, folded, claim, receipts, fail):
     done = {r.action for r in receipts}
     for action, pattern in _DONE.items():
         for match in re.finditer(pattern, folded):

@@ -187,3 +187,51 @@ def test_rejection_without_list_of_reasons_still_blocks(tmp_path, session, sourc
     turn = app.agent.run_turn(session, "Bao lâu được đổi?")
     assert turn.status == "HUMAN_PENDING" and POLICY not in turn.message
     assert len(app.agent.model.calls) == (3 if source == "verifier" else 6)
+
+
+def test_every_direct_policy_quote_is_grounded_without_an_order(host):
+    host.evidence.clear()
+    rejected = {
+        ref: failures
+        for ref, p in host.passages.items()
+        if (failures := check_answer(host, f"{p.content} [{ref}]", ""))
+    }
+    assert not rejected
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "KB96 có sẵn.",
+        "KB68 còn ba chiếc.",
+        "KB68 còn 0 chiếc, KB96 còn 2 chiếc.",
+        "Đơn GM1024 đã trả 2 triệu đồng.",
+        "Đơn GM1024 đã trả 500 đ.",
+        "Hạn đổi đến 17/12/2026.",
+        "Bảo hành 4 ngày.",
+        "Hôm nay 17/12 nên còn khoảng 5 ngày nữa.",
+        "Mình đã gửi yêu cầu đổi, mình đã chuyển hồ sơ cho nhân viên.",
+        "Đã được hoàn tất việc hoàn tiền.",
+        "Tiền đã được hoàn về tài khoản.",
+        "Bên mình hứa sẽ hoàn tiền.",
+        "Đã gửi một yêu cầu hoàn tiền.",
+        "Đơn GM1024 không đủ điều kiện.",
+        "Đã chuyển sang hỗ trợ viên.",
+    ],
+)
+def test_answer_cannot_mix_numbers_across_topics_or_products(host, claim):
+    assert check_answer(host, claim, "")
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "KB68 còn hai chiếc, KB96 hết hàng.",
+        "Không phải 24 tháng. Bàn phím được bảo hành 12 tháng [bao-hanh#1].",
+        "Shop chưa xác định được là còn hàng hay hết hàng.",
+        "Đơn GM1024 đã giao lúc 09:00 ngày 14/12.",
+        "Bạn đã trả 890 nghìn đồng.",
+    ],
+)
+def test_valid_amounts_dates_and_corrections(host, claim):
+    assert not check_answer(host, claim, "Bảo hành 24 tháng đúng không?")

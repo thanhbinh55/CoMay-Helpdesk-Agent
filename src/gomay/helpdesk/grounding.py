@@ -33,7 +33,7 @@ _SPELLED.update(
 _CORRECTION = re.compile(r"\bkhông (?:phải|đúng là) (\d+)(?: (?:ngày|tháng|tuần|giờ))?\b", re.I)
 _DURATION = re.compile(r"\b\d+ (?:ngày|tháng|tuần|giờ|năm)\b", re.I)
 _SPELLED_NUMBER = re.compile(
-    rf"\b({'|'.join(sorted(_SPELLED, key=len, reverse=True))}) (?=(?:ngày|tuần|tháng|giờ|lần|đồng|triệu)\b)",
+    rf"\b({'|'.join(sorted(_SPELLED, key=len, reverse=True))}) (?=(?:ngày|tuần|tháng|giờ|lần|đồng|triệu|chiếc|cái|sản phẩm)\b)",
     re.I,
 )
 # Words a fluent reply may add on its own. Anything else must come from the evidence or the question.
@@ -55,15 +55,18 @@ def numbers(text: str) -> set[str]:
     return {n.replace(".", "").replace(",", "") for n in _NUMBER.findall(text)}
 
 
+def without_correction(claim: str, question: str) -> str:
+    """Only the explicitly denied occurrence may come from the customer's question."""
+    return _CORRECTION.sub(lambda m: "" if m[1] in numbers(question) else m[0], claim)
+
+
 def grounded(claim: str, sources: list[Passage], question: str, facts: str) -> bool:
     evidence = " ".join([*(p.content for p in sources), facts])
     if find_private(claim):
         return False
     if any(claim.rstrip(".") in p.content for p in sources):
         return True
-    # Only the explicitly denied occurrence may come from the customer's question.
-    claim = _CORRECTION.sub(lambda m: "" if m[1] in numbers(question) else m[0], claim)
-    claim = numeric_text(claim)
+    claim = numeric_text(without_correction(claim, question))
     # Numbers come from evidence only. Repeating the customer's "30 ngày" would confirm it.
     if not numbers(claim) <= numbers(evidence):
         return False
