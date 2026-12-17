@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 # Concepts that name what the customer wants to know, not the subject they mention in passing.
 _ANSWER_KINDS = frozenset({"duration", "amount", "approval", "port", "address", "late"})
 
-PRIOR = 2.0
+PRIOR = 4.0
 
 
 def pair_score(query: str, sku: str | None, chunk: "Chunk") -> float:

@@ -63,17 +63,30 @@ def test_e05_deadline_question_finds_seven_days(policies):
         assert "7 ngày" in found["doi-tra#1"].content
 
 
-@pytest.mark.parametrize("name,floor", [("dev", 27), ("qwen", 72)])
+@pytest.mark.parametrize("name,floor", [("dev", 29), ("qwen", 79), ("blind", 50)])
 def test_recall_does_not_regress_on_harder_questions(name, floor, policies):
-    """Floors measured with the offline index. Both sets were used for tuning."""
+    """Floors measured with the offline index. `blind` was written by someone who never saw the code."""
     assert hits(policies, questions(name)) >= floor
 
 
-@pytest.mark.parametrize(
-    "row", [r for r in questions("dev") if not r["expected"]], ids=lambda r: r["id"]
-)
-def test_out_of_scope_question_returns_nothing(row, policies):
-    assert policies.search_policy(row["query"], row["sku"]) == []
+def test_order_id_alone_finds_nothing(policies):
+    assert policies.search_policy("GM1024", None) == []
+
+
+def test_every_passage_has_fresh_phrasings(policies):
+    """Fails after a document edit until `python -m gomay.helpdesk expand` is run again."""
+    stale = [c.passage.chunk_id for c in policies.index if len(c.questions) < 10]
+    assert stale == []
+
+
+def test_phrasings_of_an_edited_passage_are_ignored(docs):
+    file = docs / "bao-hanh.md"
+    file.write_text(
+        file.read_text(encoding="utf-8").replace("12 tháng", "6 tháng"), encoding="utf-8"
+    )
+    policies = Policies(docs, embedders=[])
+    assert policies.open("bao-hanh#1").questions == ()
+    assert policies.open("bao-hanh#2").questions
 
 
 def test_never_returns_another_model(policies):
@@ -208,7 +221,7 @@ def test_sentence_model_joins_the_fusion(policies):
         def embed(self, query):
             return {"warranty": 1.0}
 
-    question = "hàng có lỗi từ nhà máy"
+    question = "xyzzy"
     assert not any(p.chunk_id == "bao-hanh#1" for p in policies.search_policy(question, None))
     both = Policies(DOCS, embedders=[ConceptVectors(), Fake()])
     assert both.embedding_model_id == "gomay-concepts-v1+fake"

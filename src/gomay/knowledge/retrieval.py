@@ -13,7 +13,8 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -21,6 +22,7 @@ from gomay.contracts.knowledge import Passage
 
 from .concepts import find_concepts
 from .embedding import Embedder, cosine, embedders_from_env
+from .expand import load_questions
 from .rerank import rerank
 from .safety import find_private, strip_instructions
 from .text import find_skus, folded_words, has_accents, words
@@ -57,6 +59,7 @@ class Chunk:
     source: str
     tags: dict[str, str] = field(default_factory=dict)
     concepts: frozenset[str] = frozenset()
+    questions: tuple[str, ...] = ()
 
     @property
     def text(self) -> str:
@@ -154,7 +157,10 @@ def load_chunks(directory: Path, as_of: dt.date | None = None) -> tuple[list[Chu
             if "symptom" in tags:
                 concepts.add(tags["symptom"])
             chunks.append(Chunk(passage, header["title"], source, tags, frozenset(concepts)))
-    return chunks, removed
+    questions = load_questions(directory, {c.passage.chunk_id: c.passage.content for c in chunks})
+    return [
+        replace(c, questions=tuple(questions.get(c.passage.chunk_id, ()))) for c in chunks
+    ], removed
 
 
 class Policies:
@@ -172,9 +178,12 @@ class Policies:
         self.by_id = {c.passage.chunk_id: c for c in self.index}
         self.embedders = embedders_from_env() if embedders is None else embedders
         self.reranker = reranker
-        documents = [c.text for c in self.index]
-        self.bm25 = BM25(documents)
-        self.vectors = [e.fit(documents) for e in self.embedders]
+        # One lexical document per passage, one vector per phrasing. A question is close to a passage
+        # when it is close to any single way of asking for it.
+        self.bm25 = BM25([" ".join([c.text, *c.questions]) for c in self.index])
+        views = [(i, text) for i, c in enumerate(self.index) for text in (c.text, *c.questions)]
+        self.owners = [i for i, _ in views]
+        self.vectors = [e.fit([text for _, text in views]) for e in self.embedders]
 
     @property
     def embedding_model_id(self) -> str:
@@ -221,7 +230,10 @@ class Policies:
         rankings = [lexical]
         for embedder, vectors in zip(self.embedders, self.vectors):
             target = embedder.embed(query)
-            near = {i: cosine(target, vectors[i]) for i in allowed}
+            near = dict.fromkeys(allowed, 0.0)
+            for owner, vector in zip(self.owners, vectors):
+                if owner in near:
+                    near[owner] = max(near[owner], cosine(target, vector))
             rankings.append({i: s for i, s in near.items() if s >= embedder.floor})
         fused: Counter = Counter()
         for scores in rankings:
@@ -240,3 +252,9 @@ class Policies:
                 raise ValueError("Bước xếp hạng lại chỉ được đổi thứ tự ứng viên.")
             found = ranked
         return [c.passage for c in found[:TOP_K]]
+
+
+@lru_cache(maxsize=1)
+def default_policies() -> Policies:
+    """Approved documents and their tags. Built without vectors because it only answers lookups."""
+    return Policies(embedders=[])
