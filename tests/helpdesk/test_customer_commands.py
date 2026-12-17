@@ -107,3 +107,11 @@ def test_recall_preview_uses_the_real_filter_without_logging_a_turn(tmp_path, se
     _command(app, session, "/recall KB75 còn hàng không?")
     assert "êm" not in capsys.readouterr().out
     assert not app.agent.model.calls and not app.agent.threads.list()
+
+
+def test_compact_uses_the_selected_thread(tmp_path, session, capsys, monkeypatch):
+    app = app_at(tmp_path)
+    seen = []
+    monkeypatch.setattr(app.agent, "compact", lambda s: seen.append(s) or True)
+    _command(app, session, "/compact")
+    assert seen == [session] and "Đã rút gọn" in capsys.readouterr().out

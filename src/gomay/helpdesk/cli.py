@@ -38,7 +38,7 @@ HELP = """/memory  xem điều shop đã nhớ     /forget KHÓA  xóa một s�
 /case    trạng thái hỗ trợ
 /requests  phiếu chờ duyệt trong hội thoại
 /undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
-/help    xem lệnh                  /quit    thoát
+/compact  rút gọn ngữ cảnh phiên dài\n/help    xem lệnh                  /quit    thoát
 Nhắn thêm trong lúc trợ lý đang trả lời thì trợ lý đọc luôn. Ctrl-C dừng câu đang trả lời."""
 
 
@@ -271,6 +271,9 @@ def _command(app: App, session: Session, text: str) -> None:
 
         question = app.agent.undo(session)
         print(f"Đã bỏ câu: {question}" if question else "Chưa có gì để bỏ.")
+    elif name == "/compact":
+        changed = app.agent.compact(session)
+        print("Đã rút gọn ngữ cảnh." if changed else "Chưa cần rút gọn ngữ cảnh.")
     elif name == "/trace":
         _print_trace(app.agent.open_thread(session).events)
     else:
