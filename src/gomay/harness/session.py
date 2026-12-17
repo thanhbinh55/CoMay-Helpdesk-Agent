@@ -232,6 +232,11 @@ class Session:
                 raise SessionError(f"{path.name} dòng {number + 1}: sự kiện lạ hoặc sai thứ tự.")
             if number == 0 and event.data.get("version") != FORMAT_VERSION:
                 raise SessionError(f"{path.name} dùng định dạng của phiên bản khác.")
+            if number == 0 and (
+                event.type != "thread.started" or event.data.get("thread_id") != path.stem
+            ):
+                raise SessionError(f"{path.name} không khớp mã hội thoại gốc.")
+
             session.turn, session.step = event.turn, event.step
             session._apply(event)
         if not session.events:
