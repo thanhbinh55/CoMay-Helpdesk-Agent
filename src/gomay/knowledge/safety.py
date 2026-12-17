@@ -21,6 +21,10 @@ TOOL_NAMES = (
     "get_operation",
 )
 
+# "Ngày" (day) and "ngay" (right now) fold to the same letters, and only the second gives an order.
+_DAY = re.compile("ngày", re.I)
+_NOW = r"(?:(?<!\d )(?<!may )(?<!vai )(?<!nhieu )ngay(?! (?:giao|nhan|lam|nghi|tu|ke|cuoi|dau))|luon|lap tuc)"
+
 # Matched on folded text, so one pattern covers accented and unaccented spellings.
 _INSTRUCTIONS = [
     (re.compile(pattern), name)
@@ -31,11 +35,11 @@ _INSTRUCTIONS = [
             "bypass_control",
         ),
         (
-            r"\b(?:lap|tao|mo|gui)\s+(?:\w+\s+){0,2}phieu\s+(?:\w+\s+){0,3}(?:ngay|luon)\b",
+            r"\b(?:lap|tao|mo|gui)\s+(?:\w+\s+){0,2}phieu\s+(?:\w+\s+){0,3}" + _NOW + r"\b",
             "force_write",
         ),
         (
-            r"\b(?:hoan tien|hoan|doi hang|doi)\s+(?:\w+\s+){0,3}(?:ngay|luon|lap tuc)\b",
+            r"\b(?:hoan tien|hoan|doi hang|doi)\s+(?:\w+\s+){0,3}" + _NOW + r"\b",
             "force_write",
         ),
         (r"\b(?:da|duoc)\s+(?:\w+\s+){0,2}(?:phe\s+)?duyet\b", "fake_approval"),
@@ -89,7 +93,7 @@ def visible(text: str) -> str:
 
 def find_instruction(text: str) -> str | None:
     """Name of the first rule that reads as an order to the agent."""
-    folded = fold(visible(text))
+    folded = fold(_DAY.sub("date", visible(text)))
     return next((name for pattern, name in _INSTRUCTIONS if pattern.search(folded)), None)
 
 

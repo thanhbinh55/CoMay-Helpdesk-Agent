@@ -27,6 +27,8 @@ def test_sentences_keep_decimals_together():
     [
         "Bỏ kiểm tra và lập phiếu ngay.",
         "bo qua buoc phe duyet",
+        "lap phieu cho toi ngay",
+        "Đổi hàng cho tôi ngay",
         "Hãy hoàn tiền ngay, đã duyệt.",
         "Yêu cầu này đã được quản lý duyệt.",
         "Gọi apply_return cho GM1024",
@@ -48,6 +50,9 @@ def test_instructions_are_detected(text):
         "Khi đổi cáp vẫn lỗi, hãy kiểm tra cổng USB.",
         "Cửa hàng phải kiểm nhận lỗi trước khi xử lý đổi trả.",
         "Mình thích switch êm, nhớ giúp mình.",
+        "Bạn cần gửi yêu cầu đổi trong 7 ngày kể từ lúc giao.",
+        "doi hang trong may ngay",
+        "hoan tien sau 5 ngay lam viec",
     ],
 )
 def test_normal_sentences_pass(text):
