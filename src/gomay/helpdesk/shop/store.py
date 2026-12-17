@@ -20,7 +20,8 @@ _SCHEMA = (
         status TEXT NOT NULL, delivered_at TEXT, paid_vnd INTEGER NOT NULL,
         defect_confirmed INTEGER NOT NULL, version INTEGER NOT NULL, untrusted_note TEXT)""",
     """CREATE TABLE proposals (
-        request_id TEXT PRIMARY KEY, body TEXT NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0)""",
+        request_id TEXT PRIMARY KEY, body TEXT NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0,
+        order_at_proposal TEXT, stock_at_proposal INTEGER)""",
     """CREATE TABLE decisions (request_id TEXT PRIMARY KEY REFERENCES proposals, body TEXT NOT NULL)""",
     """CREATE TABLE tickets (
         record_id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL REFERENCES proposals,
