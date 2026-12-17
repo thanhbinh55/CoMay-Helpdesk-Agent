@@ -43,3 +43,17 @@ def test_usage_summary_hides_titles_and_matches_exact_customer(tmp_path, capsys)
     assert cli.main(["--home", str(tmp_path), "sessions", "--customer", "C01", "--usage"]) == 0
     text = capsys.readouterr().out
     assert "2 hội thoại" in text and "riêng" not in text
+
+
+def test_trace_filters_to_a_turn_without_printing_conversation(tmp_path, capsys):
+    from gomay.harness.session import SessionStore
+
+    thread = SessionStore(tmp_path / "threads").open("C01.T1")
+    thread.start_turn("nội dung khách")
+    thread.append("user.message", content="nội dung khách", context={})
+    thread.append("step.started")
+    command = ["--home", str(tmp_path), "trace", "C01.T1", "--steps-only", "--turn"]
+    assert cli.main([*command, "1"]) == 0
+    out = capsys.readouterr()
+    assert "nội dung khách" not in out.out + out.err and "bước" in out.err
+    assert cli.main([*command, "7"]) == 2

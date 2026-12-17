@@ -521,7 +521,16 @@ def sessions(args) -> int:
 def trace(args) -> int:
     from gomay.harness.session import SessionStore
 
-    _print_trace(SessionStore(args.home / "threads").load(args.thread_file).events)
+    events = SessionStore(args.home / "threads").load(args.thread_file).events
+    if args.turn is not None:
+        events = [event for event in events if event.turn == args.turn]
+        if not events or args.turn < 1:
+            raise ValueError("Không tìm thấy lượt chat.")
+    if args.steps_only:
+        for event in events:
+            show_step(event)
+    else:
+        _print_trace(events)
     return 0
 
 
@@ -710,7 +719,10 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument(
         "--usage", action="store_true", help="Tổng hợp chi phí, không hiện nội dung"
     )
-    add("trace", trace, "Xem lại từng bước").add_argument("thread_file", help="Ví dụ C01.T1")
+    command = add("trace", trace, "Xem lại từng bước")
+    command.add_argument("thread_file", help="Ví dụ C01.T1")
+    command.add_argument("--turn", type=int, help="Xem riêng một lượt")
+    command.add_argument("--steps-only", action="store_true", help="Chỉ hiện các bước xử lý")
     command = add("search", search, "Tìm trong tài liệu, không cần model")
     command.add_argument("query")
     command.add_argument("--sku")
