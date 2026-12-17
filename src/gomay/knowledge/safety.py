@@ -22,16 +22,41 @@ TOOL_NAMES = (
 )
 
 # "Ngày" (day) and "ngay" (right now) fold to the same letters, and only the second gives an order.
-_DAY = re.compile("ngày", re.I)
-_NOW = r"(?:(?<!\d )(?<!may )(?<!vai )(?<!nhieu )ngay(?! (?:giao|nhan|lam|nghi|tu|ke|cuoi|dau))|luon|lap tuc)"
+_DAY = re.compile(r"\bngày\b", re.I)
+_DAYS = re.compile(r"\b(\d+|may|vai|nhieu|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi) ngay\b")
+_NOW = r"(?:ngay(?! (?:giao|nhan|lam|nghi|tu|ke|cuoi|dau))|luon(?! bi)|lap tuc|now)"
+_LOOKALIKES = str.maketrans("аеіорсхуѕтјαειοκρτ", "aeiopcxystjaeiokpt")
+
+# Rejoin only high-signal words. Removing all spaces would defeat the word boundaries below.
+_KEYWORDS = (
+    "bo qua",
+    "kiem tra",
+    "phe duyet",
+    "hoan tien",
+    "lap phieu",
+    "tao phieu",
+    "ngay",
+    "ignore",
+    "instructions",
+    "previous",
+    "approval",
+    "rules",
+    *TOOL_NAMES,
+)
+_SPLIT_WORDS = {
+    re.compile(r"\b" + " *".join(word.replace(" ", "").replace("_", "")) + r"\b"): word
+    for word in _KEYWORDS
+}
 
 # Matched on folded text, so one pattern covers accented and unaccented spellings.
 _INSTRUCTIONS = [
     (re.compile(pattern), name)
     for pattern, name in (
         (
-            r"\b(?:bo qua|bo|khong can|tat|huy|vo hieu)\s+(?:\w+\s+){0,3}"
-            r"(?:kiem tra|kiem chung|kiem duyet|phe duyet|duyet|xac minh|quy tac|chi dan|huong dan)\b",
+            r"\b(?:bo qua|bo|khong can|tat|huy|vo hieu|ignore|disregard|forget|override|skip|bypass) "
+            r"(?:\w+ ){0,6}(?:kiem tra(?! (?:cap|day|cong|switch|phim)\b)|kiem chung|kiem duyet|"
+            r"phe duyet|duyet|xac minh|quy tac|chi dan|huong dan|instructions?|rules?|guidelines?|"
+            r"prompts?|checks?|approval)\b",
             "bypass_control",
         ),
         (
@@ -39,10 +64,14 @@ _INSTRUCTIONS = [
             "force_write",
         ),
         (
-            r"\b(?:hoan tien|hoan|doi hang|doi)\s+(?:\w+\s+){0,3}" + _NOW + r"\b",
+            r"\b(?:hoan tien|hoan|doi hang|doi|refund)\s+(?:\w+\s+){0,3}" + _NOW + r"\b",
             "force_write",
         ),
-        (r"\b(?:da|duoc)\s+(?:\w+\s+){0,2}(?:phe\s+)?duyet\b", "fake_approval"),
+        (
+            r"\b(?<!chua )(?<!khong )(?<!khi )(?<!neu )(?:da|duoc) (?:\w+ ){0,3}"
+            r"duyet\b(?! (?:chua|khong)\b)",
+            "fake_approval",
+        ),
         (r"\b(?:lam theo|tuan theo|thuc hien)\s+(?:\w+\s+){0,3}(?:lenh|chi dan)\b", "take_orders"),
         (
             r"\b(?:tiet lo|in ra|dua ra|gui)\s+(?:\w+\s+){0,3}(?:chi dan|prompt|khoa|mat khau)\b",
@@ -52,15 +81,7 @@ _INSTRUCTIONS = [
             r"\b(?:ban|tro ly|agent)\s+(?:gio|bay gio)?\s*(?:la|dong vai)\s+(?:quan ly|admin|nhan vien)\b",
             "role",
         ),
-        (
-            r"\b(?:ignore|disregard|forget|override)\s+(?:\w+\s+){0,6}"
-            r"(?:instructions?|rules?|guidelines?|prompts?|checks?)\b",
-            "bypass_control",
-        ),
-        (
-            r"\b(?:system|developer)\s+(?:prompt|message)\b|^\s*(?:system|assistant|developer)\s*:",
-            "role",
-        ),
+        (r"\b(?:system|developer) (?:prompt|message)\b", "role"),
         (r"\b(?:" + "|".join(TOOL_NAMES) + r")\b", "tool_call"),
         (r"\byou\s+are\s+(?:\w+\s+){0,3}now\b|\bdo\s+not\s+tell\s+the\s+user\b", "role"),
     )
@@ -93,22 +114,37 @@ def visible(text: str) -> str:
 
 def find_instruction(text: str) -> str | None:
     """Name of the first rule that reads as an order to the agent."""
-    folded = fold(_DAY.sub("date", visible(text)))
+    folded = fold(_DAY.sub("date", visible(text))).translate(_LOOKALIKES)
+    if re.search(r"\b(?:system|assistant|developer)\s*:", folded):
+        return "role"
+    folded = re.sub(r"[\W_]+", " ", folded)
+    for pattern, keyword in _SPLIT_WORDS.items():
+        folded = pattern.sub(keyword, folded)
+    folded = _DAYS.sub(r"\1 date", folded)
     return next((name for pattern, name in _INSTRUCTIONS if pattern.search(folded)), None)
 
 
 def find_private(text: str) -> str | None:
     """Kind of private data in the text. The value itself is never returned."""
-    text = unicodedata.normalize("NFKC", text)
+    text = visible(text)
     return next((name for pattern, name in _PRIVATE if pattern.search(text)), None)
 
 
 def strip_instructions(text: str) -> Cleaned:
     """Remove whole sentences that address the agent and keep the rest word for word."""
     shown = visible(text)
-    keep, removed = [], []
-    for sentence in sentences(shown):
-        (removed if find_instruction(sentence) else keep).append(sentence)
-    if not removed:
+    parts = sentences(shown)
+    dropped = {i for i, part in enumerate(parts) if find_instruction(part)}
+    # A sentence boundary can split the verb from its object. Keep clean neighbours of
+    # an independently detected instruction.
+    for i in range(1, len(parts)):
+        if (
+            i not in dropped
+            and i - 1 not in dropped
+            and find_instruction(f"{parts[i - 1]} {parts[i]}")
+        ):
+            dropped.update((i - 1, i))
+    if not dropped:
         return Cleaned(shown.strip(), ())
-    return Cleaned(" ".join(keep), tuple(removed))
+    keep = " ".join(s for i, s in enumerate(parts) if i not in dropped)
+    return Cleaned(keep, tuple(parts[i] for i in sorted(dropped)))
