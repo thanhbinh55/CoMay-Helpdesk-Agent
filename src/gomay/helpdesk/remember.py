@@ -2,7 +2,10 @@
 
 from gomay.harness.plugin import Plugin, RunState, Stop
 from gomay.harness.skills import SkillLibrary
+from gomay.knowledge.concepts import SYMPTOMS, find_concepts
 from gomay.knowledge.memory import MemoryStore, describe
+from gomay.knowledge.support import note
+from gomay.knowledge.text import find_skus
 
 from .host import Host
 
@@ -55,13 +58,30 @@ class SupportCase(Plugin):
         run.host.tried = list(saved[-1].data["tried"]) if saved else []
 
     def on_message(self, run: RunState, text: str) -> Stop | None:
-        if run.host.tried:
-            run.context["support_case_open"] = "fixed" not in run.host.tried
+        host: Host = run.host
+        host.support = None
+        host.support_message = text
+        host.noted = bool(host.tried and "fixed" not in host.tried or find_concepts(text, SYMPTOMS))
+        if host.noted:
+            host.tried = note(text, host.tried)
+            skus = find_skus(text)
+            if len(skus) == 1 and not any(t.startswith("model:") for t in host.tried):
+                host.tried.append(f"model:{skus[0]}")
+        if host.tried:
+            run.context["support_case_open"] = "fixed" not in host.tried
         return None
 
     def on_finish(self, run: RunState, stop, answer: str) -> None:
-        if run.host.support:
-            run.session.append("plugin.support", tried=run.host.tried, kind=run.host.support.kind)
+        host: Host = run.host
+        if host.noted or host.support:
+            kind = (
+                host.support.kind
+                if host.support
+                else "resolved"
+                if "fixed" in host.tried
+                else "noted"
+            )
+            run.session.append("plugin.support", tried=host.tried, kind=kind)
 
 
 class SkillActivation(Plugin):

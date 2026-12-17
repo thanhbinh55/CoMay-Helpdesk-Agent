@@ -62,6 +62,8 @@ class Host:
     write_unknown: str | None = None  # A request of this turn whose outcome nobody could confirm.
     frozen: str | None = None  # The same, left open by an earlier turn. Staff must settle it first.
     support: SupportDecision | None = None
+    support_message: str = ""
+    noted: bool = False
     tried: list[str] = field(default_factory=list)
     passages: dict[str, Passage] = field(
         default_factory=dict

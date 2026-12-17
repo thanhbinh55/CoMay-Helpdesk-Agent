@@ -38,6 +38,7 @@ from gomay.harness.permission import SideEffect
 from gomay.harness.tools import Plan, Tool, ToolContext, ToolError
 from gomay.knowledge.rules import RETURN_RULES
 from gomay.knowledge.support import SupportGuide, note, note_with_model
+from gomay.knowledge.text import find_skus
 
 from .host import Host
 from .shop.specs import TOOL_SPECS
@@ -220,23 +221,31 @@ def _matches(receipt: Receipt, proposal) -> bool:
 def _support_tool(guide: SupportGuide, model_call) -> Tool:
     def run(args: SupportArgs, context: ToolContext) -> dict:
         host: Host = context.host
-        triage = Triage(
-            intent="support",
-            order_id=None,
-            phone=None,
-            sku=args.sku or (host.triage.sku if host.triage else None),
-            steps=[Step(when="always", op="troubleshoot")],
-        )
+        # The model can request a step, but cannot supply a new symptom, SKU or outcome.
+        message = host.support_message
         if host.support is None:
-            # Read the customer's message once, however often the model calls this tool.
-            reader = note if model_call is None else lambda m, t: note_with_model(m, t, model_call)
-            host.tried = reader(args.report, host.tried)
-        query = guide.query(triage, host.tried, args.report)
-        call = SearchCall(call_id=context.call_id, args=SearchArgs(query=query, sku=triage.sku))
-        result = host.call(call)
-        passages = result.data if isinstance(result, SearchResult) else []
-        decision = guide.decide(host.session, triage, host.tried, passages)
-        host.support, host.tried = decision, decision.tried
+            skus = find_skus(message)
+            sku = skus[0] if len(skus) == 1 else host.triage.sku if host.triage else None
+            triage = Triage(
+                intent="support",
+                order_id=None,
+                phone=None,
+                sku=sku,
+                steps=[Step(when="always", op="troubleshoot")],
+            )
+            if not host.noted:
+                host.tried = (
+                    note_with_model(message, host.tried, model_call)
+                    if model_call
+                    else note(message, host.tried)
+                )
+            query = guide.query(triage, host.tried, message)
+            call = SearchCall(call_id=context.call_id, args=SearchArgs(query=query, sku=triage.sku))
+            result = host.call(call)
+            passages = result.data if isinstance(result, SearchResult) else []
+            host.support = guide.decide(host.session, triage, host.tried, passages)
+            host.tried = host.support.tried
+        decision = host.support
         payload = {"kind": decision.kind, "say": decision.draft.message}
         if decision.handoff:
             payload["handoff"] = decision.handoff.summary
@@ -249,6 +258,7 @@ def _support_tool(guide: SupportGuide, model_call) -> Tool:
         "vừa làm. Gửi lại khách đúng nội dung `say`, giữ nguyên mã nguồn.",
         args_model=SupportArgs,
         run=run,
+        exclusive=True,
         max_calls_per_turn=2,
     )
 
