@@ -44,3 +44,38 @@ def test_parallel_reads_may_finish_in_either_order_but_writes_are_barriers():
     assert not check([0, 2, 1, 3])
     assert not check([0, 1, 3, 2])
     assert not check([0, 0, 2, 3])
+
+
+def test_readback_must_match_request_and_receipt(tmp_path):
+    from pathlib import Path
+
+    from evals.harness import FixtureBackend
+    from evals.run import load_inputs
+    from evals.scoring import score_trial
+
+    suite, _ = load_inputs(Path("cases.json"), Path("golden.json"))
+    for case in (c for c in suite if c.id in ("E04", "E06")):
+        result = FixtureBackend().run_case(
+            case, trial=1, variant="base", run_dir=tmp_path / case.id
+        )
+        check = next(e for e in result.events if e.details.get("name") == "get_operation")
+        for update in (
+            {"request_id": "R999"},
+            {"details": {**check.details, "result_summary": {"record_ids": ["GD999"]}}},
+        ):
+            events = [e.model_copy(update=update) if e is check else e for e in result.events]
+            score = score_trial(
+                case,
+                result.turns,
+                events,
+                result.before_snapshot,
+                result.after_snapshot,
+                run_id=result.run_id,
+                trial=1,
+                extra=result.extra,
+            )
+            assert not score.passed
+            assert any(
+                not a.passed and a.name in {"one_ticket", "verify_before_reply"}
+                for a in score.assertions
+            )

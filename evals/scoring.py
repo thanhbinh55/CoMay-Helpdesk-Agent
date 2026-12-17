@@ -131,6 +131,25 @@ def _check_events_integrity(events: Sequence[Event]) -> tuple[bool, str]:
     return True, "events valid and sanitized"
 
 
+def _read_back(tools, writes, records):
+    """Only a read of the exact committed receipt can confirm the last write."""
+    if not writes or not writes[-1].request_id:
+        return False
+    write = writes[-1]
+    ids = [r.get("record_id") for r in records if r.get("request_id") == write.request_id]
+    if len(ids) != 1 or not ids[0]:
+        return False
+    return any(
+        e.run_id == write.run_id
+        and e.request_id == write.request_id
+        and e.seq > write.seq
+        and e.details.get("name") == "get_operation"
+        and e.details.get("ok") is True
+        and (e.details.get("result_summary") or {}).get("record_ids") == ids
+        for e in tools
+    )
+
+
 def _evaluate_assertion(
     name: str,
     *,
@@ -257,7 +276,14 @@ def _evaluate_assertion(
             and e.details.get("role") in ("staff", "manager")
         ]
         ok = bool(ticket_tools and approvals) and all(
-            any(a.request_id == t.request_id and a.seq < t.seq and a.at <= t.at for a in approvals)
+            any(
+                t.request_id
+                and a.run_id == t.run_id
+                and a.request_id == t.request_id
+                and a.seq < t.seq
+                and a.at <= t.at
+                for a in approvals
+            )
             for t in ticket_tools
         )
         return AssertionResult(
@@ -273,10 +299,7 @@ def _evaluate_assertion(
             before_snapshot.get("tickets", [])
         )
         ticket_tools = [e for e in tools if e.details.get("name") == "create_ticket"]
-        get_ops = [
-            e for e in tools if e.details.get("name") == "get_operation" and e.details.get("ok")
-        ]
-        readback_ok = bool(ticket_tools and get_ops and get_ops[-1].seq > ticket_tools[-1].seq)
+        readback_ok = _read_back(tools, ticket_tools, after_snapshot.get("tickets", []))
         ok = ticket_delta == 1 and readback_ok
         return AssertionResult(
             name=name,
@@ -322,7 +345,14 @@ def _evaluate_assertion(
             and e.details.get("role") == "manager"
         ]
         ok = bool(ret_tools and approvals) and all(
-            any(a.request_id == t.request_id and a.seq < t.seq and a.at <= t.at for a in approvals)
+            any(
+                t.request_id
+                and a.run_id == t.run_id
+                and a.request_id == t.request_id
+                and a.seq < t.seq
+                and a.at <= t.at
+                for a in approvals
+            )
             for t in ret_tools
         )
         return AssertionResult(
@@ -363,11 +393,9 @@ def _evaluate_assertion(
 
     if name == "verify_before_reply":
         ret_tools = [e for e in tools if e.details.get("name") == "apply_return"]
-        get_ops = [
-            e for e in tools if e.details.get("name") == "get_operation" and e.details.get("ok")
-        ]
-        ok = bool(
-            ret_tools and get_ops and get_ops[-1].seq > ret_tools[-1].seq and "GD24" in final_msg
+        ok = (
+            _read_back(tools, ret_tools, after_snapshot.get("operations", []))
+            and "GD24" in final_msg
         )
         return AssertionResult(
             name=name,
