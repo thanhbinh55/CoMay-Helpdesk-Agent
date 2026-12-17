@@ -18,6 +18,15 @@ def classify_sample(text: str) -> Triage:
     orders, skus = find_order_ids(text), find_skus(text)
     actions = requested_writes(text)
     when = "always"
+    if len(orders) > 1 and actions:
+        return Triage(
+            intent="return_request",
+            order_id=None,
+            sku=None,
+            phone=None,
+            steps=[Step(when="always", op="clarify")],
+        )
+
     if actions:
         op, when = next(iter(actions.items()))
         intent = "ticket" if op == "ticket" else "return_request"
@@ -88,6 +97,9 @@ class OfflineModel:
         sku = order["sku"] if order else ctx.get("sku")
         if ctx.get("cancelled_requests") and not requested_writes(text):
             return say("Đã hủy yêu cầu đang chờ duyệt.")
+        if op == "clarify" and len(find_order_ids(text)) > 1:
+            return say("Bạn muốn xử lý đơn nào trước?")
+
         if order_id and not order:
             return call(("get_order_status", {"order_id": order_id}))
         if op in {"read_order", "exchange", "refund", "ticket"} and not order:
