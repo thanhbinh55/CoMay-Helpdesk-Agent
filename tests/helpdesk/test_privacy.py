@@ -145,3 +145,22 @@ def test_injection_audit_names_only_cleaned_passages_actually_retrieved(tmp_path
     assert filtered.channel == "audit" and "faq#1" in filtered.details["chunk_ids"]
     assert any(e.event == "tool" and e.call_id == filtered.call_id for e in trial.events)
     assert case["initial"]["untrusted_note"] not in str(trial.events)
+
+
+def test_runtime_scrubs_jwt_before_model_and_header_values_before_audit(tmp_path, session):
+    from gomay.helpdesk.host import Host
+    from gomay.quality import find_sensitive_leaks
+
+    token = ".".join(("eyJ" + "a" * 12, "eyJ" + "b" * 14, "z" * 11))
+    app = app_at(tmp_path, plan(), say("Chào bạn"))
+    app.graph.run_turn(session, f"Chào bạn {token}")
+    host = Host(session, app.shop, app.agent.events.emit)
+    host.trace(
+        "diagnostic", channel="audit", data={"headers": {"cookie": "demo-cookie"}}, total_tokens=31
+    )
+    assert token not in str(app.agent.model.calls)
+    assert not find_sensitive_leaks(app.agent.events.events)
+    assert app.agent.events.events[-1].details["total_tokens"] == 31
+    for path in tmp_path.rglob("*.jsonl"):
+        content = path.read_text()
+        assert token not in content and "demo-cookie" not in content

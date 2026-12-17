@@ -1,7 +1,6 @@
 """Write contract events to `trace.jsonl` and `audit.jsonl` per run (F8).
 
-Stands in for `EventLog` of module D until D1 is merged: both take an `Event` through `emit` and number
-events per run. Text is scanned once more here, because a log outlives every other copy.
+Share D1's redaction rules while keeping the cross-process lock and crash recovery of the CLI.
 """
 
 import json
@@ -12,6 +11,7 @@ from pathlib import Path
 
 from gomay.contracts.quality import Event
 from gomay.harness.privacy import log_id, scrub
+from gomay.quality.sanitize import sanitize_details
 
 from .locking import exclusive
 
@@ -32,7 +32,7 @@ class EventSink:
                         for key, value in event.model_dump().items()
                         if isinstance(value, str)
                     },
-                    "details": scrub(event.details),
+                    "details": sanitize_details(scrub(event.details)),
                 }
             )
             run_id = event.run_id

@@ -4,6 +4,8 @@ import hashlib
 import re
 import unicodedata
 
+from gomay.quality.sanitize import sanitize_string
+
 PHONE = re.compile(r"(?<!\d)(?:\+?84|0)(?:[ .()-]?\d){9}(?!\d)")
 _SECRET = re.compile(
     r"(?:sk|pk|ghp|gho|xox[abp])[-_][A-Za-z0-9_-]{10,}|"
@@ -23,7 +25,7 @@ def redact(text: str) -> str:
     if not text.isascii():
         text = "".join(c for c in text if unicodedata.category(c) != "Cf")
     text = _CREDENTIAL.sub(r"\g<1>***", text)
-    return _SECRET.sub(_MASK, PHONE.sub("[số điện thoại]", text))
+    return sanitize_string(_SECRET.sub(_MASK, PHONE.sub("[số điện thoại]", text)))
 
 
 def scrub(value):
