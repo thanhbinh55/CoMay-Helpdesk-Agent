@@ -32,7 +32,7 @@ from .shop.business import Refused, staff_directory
 
 DIM, BOLD, RESET = ("\033[2m", "\033[1m", "\033[0m") if sys.stdout.isatty() else ("", "", "")
 HELP = """/memory  xem điều shop đã nhớ     /forget KHÓA  xóa một sở thích
-/requests  phiếu chờ duyệt trong hội thoại\n/undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
+/case    trạng thái hỗ trợ\n/requests  phiếu chờ duyệt trong hội thoại\n/undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
 /help    xem lệnh                  /quit    thoát
 Nhắn thêm trong lúc trợ lý đang trả lời thì trợ lý đọc luôn. Ctrl-C dừng câu đang trả lời."""
 
@@ -202,6 +202,18 @@ def _command(app: App, session: Session, text: str) -> None:
             )
         if not waiting:
             print("Không có phiếu chờ duyệt trong hội thoại này.")
+
+    elif name == "/case":
+        case = app.agent.desk.current(session)
+        if not case:
+            print("Chưa có ca cần hỗ trợ trong hội thoại này.")
+        else:
+            status = (
+                "Đang chờ nhân viên"
+                if not case.assigned_to
+                else f"Nhân viên {case.assigned_to} đang hỗ trợ"
+            )
+            print(f"{case.case_id} · {status}")
 
     elif name == "/forget":
         print("Đã xóa." if app.agent.memory.forget(session, value.strip()) else "Không có mục này.")
