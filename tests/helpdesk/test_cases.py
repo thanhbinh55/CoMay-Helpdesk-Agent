@@ -72,3 +72,23 @@ def test_acceptance(case, tmp_path, monkeypatch):
         resumed = trial.events[trial.events.index(decision) + 1 :]
         assert all(e.at >= decision.at and e.seq > decision.seq for e in resumed)
         assert {e.details["name"] for e in resumed if e.event == "tool"} >= {"get_operation"}
+
+
+@pytest.mark.parametrize("case_id", ["E01", "E03", "E04", "E07"])
+def test_isolated_trial_preserves_scoring_evidence(case_id):
+    from gomay.helpdesk.evaluate import run_case
+
+    case = next(c for c in load_cases() if c["id"] == case_id)
+    trial = run_case(case, ScriptedModel(script(case)))
+    assert trial.passed
+    if case_id == "E01":
+        assert trial.evidence["phone_preserves_leading_zero"]
+        assert "0000000000" not in str(trial.evidence)
+    elif case_id == "E03":
+        (fact,) = trial.evidence["c01_recalled_facts"]
+        assert fact["source"] == "T1/m1" and "value" not in fact
+        assert trial.evidence["c02_recalled_facts"] == []
+    elif case_id == "E04":
+        assert len(trial.after["tickets"]) == 1 and not trial.before["tickets"]
+    else:
+        assert trial.evidence["resumed_thread_id"] == case["initial"]["thread_id"]
