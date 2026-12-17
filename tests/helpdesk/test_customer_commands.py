@@ -65,3 +65,11 @@ def test_source_resolves_only_refs_in_a_final_answer(tmp_path, session, capsys):
     assert "doi-tra.md" in capsys.readouterr().out
     _command(app, session, "/source faq#1")
     assert "Không có" in capsys.readouterr().out
+
+
+def test_undo_does_not_hide_a_pending_request(tmp_path, session, capsys):
+    app = app_at(tmp_path, *returns())
+    app.graph.run_turn(session, REFUND)
+    _command(app, session, "/undo")
+    assert "chờ duyệt" in capsys.readouterr().out
+    assert not app.agent.open_thread(session).of_type("history.rewound")

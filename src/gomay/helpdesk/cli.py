@@ -240,6 +240,19 @@ def _command(app: App, session: Session, text: str) -> None:
     elif name == "/forget":
         print("Đã xóa." if app.agent.memory.forget(session, value.strip()) else "Không có mục này.")
     elif name == "/undo":
+        from gomay.harness.loop import pending_approvals
+
+        thread = app.agent.open_thread(session)
+        if pending_approvals(thread):
+            print("Còn phiếu đang chờ duyệt. Hãy xử lý phiếu trước khi bỏ lượt.")
+            return
+        if (
+            thread.of_type("approval.decided")
+            and thread.of_type("approval.decided")[-1].turn == thread.turn
+        ):
+            print("Không thể dùng /undo để đảo ngược quyết định đã ghi.")
+            return
+
         question = app.agent.undo(session)
         print(f"Đã bỏ câu: {question}" if question else "Chưa có gì để bỏ.")
     elif name == "/trace":
