@@ -567,7 +567,9 @@ def _known_facts(host: Host) -> str:
 
 
 def safe_message(text: str) -> str:
-    if re.search(r"\b(mật khẩu|password|api[ _-]?key|khóa api)\b", text, re.I):
+    if re.search(
+        r"\b(mat khau|password|api ?key|khoa api|ma otp|access token)\b", normalise(redact(text))
+    ):
         return "[yêu cầu thông tin đăng nhập]"
     return redact(text)
 
