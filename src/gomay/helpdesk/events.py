@@ -4,6 +4,7 @@ Share D1's redaction rules while keeping the cross-process lock and crash recove
 """
 
 import json
+import os
 import threading
 from collections import defaultdict
 from contextlib import nullcontext
@@ -41,8 +42,17 @@ class EventSink:
                 last = self._last(run_id) if folder else self._seq[run_id]
                 event = event.model_copy(update={"seq": last + 1})
                 if folder:
-                    with (folder / f"{event.channel}.jsonl").open("a", encoding="utf-8") as file:
+                    path = folder / f"{event.channel}.jsonl"
+                    fd = os.open(
+                        path,
+                        os.O_APPEND | os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+                        0o600,
+                    )
+                    with os.fdopen(fd, "a", encoding="utf-8") as file:
                         file.write(event.model_dump_json() + "\n")
+                        if event.channel == "audit":
+                            file.flush()
+                            os.fsync(file.fileno())
                 self._seq[run_id] = event.seq
                 self.events.append(event)
 

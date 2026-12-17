@@ -33,3 +33,12 @@ def test_unsafe_event_links_are_not_followed(tmp_path, session, name):
     with pytest.raises(ValueError):
         EventSink(tmp_path).emit(event(session))
     assert sensitive.read_bytes() == b"do not truncate" and not (dest / "audit.jsonl").exists()
+
+
+def test_audit_is_synced_before_publication_and_private_by_default(session, tmp_path, monkeypatch):
+    sync = []
+    sink = EventSink(tmp_path)
+    monkeypatch.setattr("gomay.helpdesk.events.os.fsync", lambda fd: sync.append(len(sink.events)))
+    sink.emit(event(session))
+    assert sync == [0] and len(sink.events) == 1
+    assert (tmp_path / "R1" / "audit.jsonl").stat().st_mode & 0o077 == 0
