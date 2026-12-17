@@ -73,13 +73,13 @@ STEP_PHRASES = {
 # These faults depend on how many keys fail, so staff need the answer even without a guide.
 _KEY_FAULTS = frozenset({"double_type", "dead_key"})
 
-_DONE = re.compile(r"\b(?:da|roi|xong|thu|vua|moi (?=doi|thay|cam|gan|ve sinh))\b")
+_DONE = re.compile(r"\b(?:da|roi|xong|vua|moi (?=doi|thay|cam|gan|ve sinh))\b")
 _NOT_DONE = re.compile(
     r"\b(?:de (?:minh|em|toi|tui|anh)|chua(?! het)|khong biet|se|dinh|muon|co can|co nen|phai khong|neu)\b"
 )
 _QUESTION = re.compile(
     r"\b(?:neu|lieu|co phai|co nen|co can|gia su|khong biet da)\b|"
-    r"\b(?:khong|chua|hay sao|duoc khong)(?: a| vay| nhi)?$"
+    r"\b(?<!van )(?<!luc duoc luc )(?:khong|chua|hay sao|duoc khong)(?: a| vay| nhi)?$"
 )
 _CANNOT = re.compile(
     r"\b(?:khong co (?:cap|day|cong|switch|do)|khong biet (?:cach )?(?:thao|lam|doi|thay)|"
@@ -87,13 +87,13 @@ _CANNOT = re.compile(
 )
 _STILL = re.compile(
     r"\b(?:van (?:bi|con|loi|the|vay|nhu cu|khong|chua|go|ra|y)|van y nguyen|"
-    r"(?:khong|chua|chang) (?:het|an thua|do|khoi|on|nhan|duoc|hoat dong|binh thuong)|"
+    r"(?:khong|chua|chang|dau) (?:(?:co|he) )?(?:het|an thua|do|khoi|on|nhan|duoc|hoat dong|binh thuong)|"
     r"het (?:bi |loi )?dau|"
     r"(?<!khong )con (?:loi|bi)|loi con|nhu cu|y nguyen|bi lai|"
     r"lai (?:bi|loi|hong)|tai phat)\b|^(?:van |thi )?(?:con|chua|co|van)(?: (?:a|em|anh|shop|ban|nha|nhe))*$"
 )
 _FIXED = re.compile(
-    r"\b(?:het (?:loi|bi|roi|dup|han)|(?:duoc|on|ngon|binh thuong|khoi|tot|nhan) (?:roi|lai|lai roi)|"
+    r"\b(?:het (?:loi|bi|roi|dup)|(?:duoc|on|ngon|binh thuong|khoi|tot|nhan) (?:roi|lai|lai roi)|"
     r"hoat dong (?:lai|binh thuong|tot)|da (?:khoi|on)|khong con (?:bi|loi)|chay ngon)\b|"
     r"^(?:da )?het(?: (?:a|em|anh|shop|ban|nha|nhe))*$"
 )
@@ -186,7 +186,7 @@ def note(message: str, tried: list[str]) -> list[str]:
         outcome = "cannot"
     elif _STILL.search(text):
         outcome = "still"
-    elif _FIXED.search(text):
+    elif _FIXED.search(text) or re.search(r"\bhết hẳn\b", message, re.I):
         if "khong con bi" in text:
             symptom = None
         if not symptom:

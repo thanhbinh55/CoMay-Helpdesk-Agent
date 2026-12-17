@@ -537,3 +537,29 @@ def test_support_rejects_unrecognised_step_codes_before_asking_for_results(tmp_p
     )
     with pytest.raises(ValueError, match="faq#2"):
         SupportGuide(Policies(tmp_path, embedders=[]))
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["em đâu có hết lỗi", "đã hết hạn", "đã hết hạn bảo hành", "đâu hết lỗi", "chẳng hề hết lỗi"],
+)
+def test_expiry_and_denials_are_not_resolutions(message):
+    assert "fixed" not in note(message, CABLE)
+
+
+@pytest.mark.parametrize("message", ["thử đổi cáp", "đổi cáp thử nhé", "bây giờ đổi cáp thử"])
+def test_deferred_attempt_is_not_history(message):
+    assert note(message, CABLE) == CABLE
+
+
+@pytest.mark.parametrize("message", ["vẫn chưa", "vẫn không", "đã đổi cáp mà vẫn không"])
+def test_terse_negative_replies_are_reports_not_questions(message):
+    assert "swap_cable" in note(message, CABLE)
+
+
+def test_intermittent_detection_is_a_report():
+    assert "symptom:no_connect" in note("lúc được lúc không", [])
+
+
+def test_het_han_with_the_falling_rising_tone_means_fully_resolved():
+    assert "fixed" in note("đã hết hẳn", CABLE)
