@@ -5,7 +5,7 @@ steps it holds what the customer already told us, so nothing is asked twice and 
 nothing:
 
     symptom:double_type   scope:one   swap_cable   offered:clean_switch   skipped:swap_switch
-    asked:scope           fixed
+    asked:scope           model:KB75  fixed
 
 `offered` is a step waiting for its result. It becomes a finished or a skipped step once the customer
 answers.
@@ -180,34 +180,49 @@ def note(message: str, tried: list[str]) -> list[str]:
     """Update the case from one customer message. Unrelated messages change nothing."""
     message = _statements(message)
     text = normalise(message)
-    tried = list(tried)
     symptom = next(iter(find_concepts(message, SYMPTOMS)), None)
-    offered = _value(tried, "offered")
-    still = bool(_STILL.search(text))
-    fixed = bool(_FIXED.search(text)) and not still
-    if fixed and "khong con bi" in text:
-        symptom = None
-    if "fixed" in tried and (still or symptom):
-        tried.remove("fixed")  # The fault came back.
+    outcome = None
+    if _CANNOT.search(text) or (text == "chua" and "asked:result" in tried):
+        outcome = "cannot"
+    elif _STILL.search(text):
+        outcome = "still"
+    elif _FIXED.search(text):
+        if "khong con bi" in text:
+            symptom = None
+        if not symptom:
+            outcome = "fixed"
+    return _record(tried, symptom, find_scope(message), _steps_done(message), outcome)
 
-    if symptom and symptom != _value(tried, "symptom"):
+
+def _record(
+    tried: list[str], symptom: str | None, scope: str | None, done: list[str], outcome: str | None
+) -> list[str]:
+    """Apply one reading, keeping completed, skipped and outstanding steps disjoint."""
+    previous = _value(tried, "symptom")
+    offered = _value(tried, "offered")
+    changed_fault = bool(previous and symptom and previous != symptom)
+    changed_scope = bool(scope and scope != _value(tried, "scope"))
+    tried = list(tried)
+    if "fixed" in tried and (outcome == "still" or symptom):
+        tried.remove("fixed")
+    if symptom and symptom != previous:
         tried = _replace(tried, "symptom", symptom)
-        tried = [t for t in tried if not t.startswith(("scope:", "asked:scope"))]
-    if scope := find_scope(message):
+        if previous:
+            tried = _replace(tried, "scope", None)
+    if scope and (changed_scope or changed_fault):
         tried = _replace(tried, "scope", scope)
 
-    done = _steps_done(message)
     if offered:
-        # "Chưa" answers "bạn đã làm chưa?", but after "lỗi còn hay hết?" it means "not gone yet".
-        not_done = text == "chua" and "asked:result" in tried
-        if _CANNOT.search(text) or not_done:
-            tried = [*_settle(tried), f"skipped:{offered}"]
-        elif still or scope or done or fixed:
+        if offered in done or (offered == "check_scope" and scope):
             tried = [*_settle(tried), offered]
-    tried += [s for s in done if s not in tried]
-    if fixed and _value(tried, "symptom") and not symptom:
-        tried.append("fixed")
-    return list(dict.fromkeys(tried))
+        elif changed_fault or changed_scope or outcome == "cannot":
+            tried = [*_settle(tried), f"skipped:{offered}"]
+        elif outcome in ("fixed", "still") and offered != "check_scope" and not done:
+            tried = [*_settle(tried), offered]
+    if outcome == "fixed" and _value(tried, "symptom"):
+        tried = [*_settle(tried), "fixed"]
+    outdated = {f"{prefix}:{step}" for step in done for prefix in ("skipped", "unclear")}
+    return list(dict.fromkeys(t for t in [*tried, *done] if t not in outdated))
 
 
 class _Reading(Contract):
@@ -248,20 +263,10 @@ def note_with_model(
         read = _Reading.model_validate(model_call("support_note", payload))
     except (ValidationError, RuntimeError):
         return updated
-    offered = _value(tried, "offered")
-    result = list(tried)
-    if read.symptom:
-        result = _replace(result, "symptom", read.symptom)
-    if read.scope:
-        result = _replace(result, "scope", read.scope)
     # Closing a case requires an explicit customer confirmation recognised by note().
     if read.outcome == "fixed":
         return updated
-    if offered and read.outcome:
-        closed = f"skipped:{offered}" if read.outcome == "cannot" else offered
-        result = [*_settle(result), closed]
-    result += read.done_steps
-    return list(dict.fromkeys(result))
+    return _record(tried, read.symptom, read.scope, read.done_steps, read.outcome)
 
 
 class SupportGuide:
@@ -270,6 +275,9 @@ class SupportGuide:
     def __init__(self, policies: Policies):
         self.policies = policies
         self.steps = [c for c in policies.index if "step" in c.tags]
+        for chunk in self.steps:
+            if any(chunk.tags[k] not in STEP_LABELS for k in ("step", "after") if k in chunk.tags):
+                raise ValueError(f"{chunk.passage.chunk_id} · Mã bước không được hỗ trợ.")
         self.models = sorted({c.passage.sku for c in self.steps if c.passage.sku})
 
     def _open_steps(self, sku: str | None, tried: list[str], steps: list[Chunk]) -> list[Chunk]:
@@ -282,21 +290,26 @@ class SupportGuide:
                 continue
             if symptom and tags["symptom"] != symptom:
                 continue
-            if tags["step"] == "check_scope" and scope:
+            if tags["step"] == "check_scope" and (scope or "asked:scope" in tried):
                 continue
             if "scope" in tags and scope != tags["scope"]:
                 continue
+            # An unanswered follow-up may advance to a conditional instruction. Explicit
+            # inability or a scope correction must block dependent work.
+            after = tags.get("after")
+            if after and not {after, f"unclear:{after}", f"offered:{after}"}.intersection(tried):
+                continue
             fitting.append(chunk)
-        # A follow-up step waits for the step it builds on.
-        return sorted(fitting, key=lambda c: c.tags.get("after", "") not in {"", *closed})
+        return fitting
 
     def query(self, triage: Triage, tried: list[str], message: str) -> str:
         """Search text for this turn. It names the next useful step, so the right passage ranks high."""
         symptom, scope = _value(tried, "symptom"), _value(tried, "scope")
-        if not symptom:
+        sku = triage.sku or _value(tried, "model")
+        if not symptom or _value(tried, "model") not in (None, sku):
             return message
-        parts = [triage.sku or "", describe_fault(symptom, scope)]
-        if following := self._open_steps(triage.sku, tried, self.steps):
+        parts = [sku or "", describe_fault(symptom, scope)]
+        if following := self._open_steps(sku, tried, self.steps):
             parts.append(following[0].passage.content)
         return " ".join(p for p in parts if p)
 
@@ -304,6 +317,11 @@ class SupportGuide:
         self, session: Session, triage: Triage, tried: list[str], passages: list[Passage]
     ) -> SupportDecision:
         del session  # Part of the contract. The decision depends only on the case.
+        model = _value(tried, "model")
+        if model and triage.sku != model:
+            if triage.sku:
+                return self._hand_off(triage, tried)
+            triage = triage.model_copy(update={"sku": model})
         if "fixed" in tried:
             return _say(
                 "resolved",
@@ -314,16 +332,20 @@ class SupportGuide:
         bare = bool(tried) and tried == [t for t in tried if t in STEP_LABELS]
         if not symptom and not bare and "asked:symptom" not in asked:
             return _ask("symptom", ASK_SYMPTOM, tried)
-        if offered := _value(tried, "offered"):
+        offered = _value(tried, "offered")
+        if offered == "check_scope":
+            tried = _settle(tried)
+        elif offered:
             if "asked:result" not in asked:
                 label = STEP_LABELS[offered]
                 return _ask("result", f"Bạn đã {label} chưa, và lỗi còn hay hết?", tried)
-            tried = [*_settle(tried), f"skipped:{offered}"]
+            tried = [*_settle(tried), f"skipped:{offered}", f"unclear:{offered}"]
 
-        given = {p.chunk_id: p for p in passages}
-        steps = [c for c in self.steps if c.passage.chunk_id in given]
+        steps = self._verified(passages)
         if symptom and (usable := self._open_steps(triage.sku, tried, steps)):
-            return self._guide(usable[0], given[usable[0].passage.chunk_id], tried)
+            if triage.sku:
+                tried = _replace(tried, "model", triage.sku)
+            return self._guide(usable[0], tried)
 
         if not triage.sku and "asked:sku" not in asked:
             models = " hay ".join(self.models)
@@ -333,22 +355,27 @@ class SupportGuide:
             return _ask("scope", "Lỗi xảy ra ở một phím hay nhiều phím?", tried)
         return self._hand_off(triage, tried)
 
+    def _verified(self, passages: list[Passage]) -> list[Chunk]:
+        # A gateway can return a valid ID with a different SKU, version or body.
+        clean = {
+            p.model_copy(update={"content": strip_instructions(p.content).text}) for p in passages
+        }
+        return [c for c in self.steps if c.passage in clean]
+
     def infer_symptom(self, sku: str | None, passages: list[Passage]) -> str | None:
         """The one fault that the passages written for this model agree on."""
         found = {
             c.tags["symptom"]
-            for c in self.steps
-            if c.passage.sku
-            and c.passage.sku == sku
-            and c.passage.chunk_id in {p.chunk_id for p in passages}
+            for c in self._verified(passages)
+            if c.passage.sku and c.passage.sku == sku
         }
         return found.pop() if len(found) == 1 else None
 
-    def _guide(self, chunk: Chunk, passage: Passage, tried: list[str]) -> SupportDecision:
-        step, ref = chunk.tags["step"], passage.chunk_id
-        # Passages may reach this function without going through our index.
-        quote = strip_instructions(passage.content).text
+    def _guide(self, chunk: Chunk, tried: list[str]) -> SupportDecision:
+        step, ref = chunk.tags["step"], chunk.passage.chunk_id
+        quote = chunk.passage.content
         if step == "check_scope":
+            tried = [*tried, "asked:scope"]
             follow_up = "Bạn đang gặp ở một phím hay nhiều phím?"
         else:
             follow_up = "Làm xong bước này, lỗi còn hay hết?"
@@ -366,7 +393,8 @@ class SupportGuide:
     def _hand_off(self, triage: Triage, tried: list[str]) -> SupportDecision:
         symptom, scope = _value(tried, "symptom"), _value(tried, "scope")
         fault = describe_fault(symptom, scope)
-        model = triage.sku or "bàn phím chưa rõ mẫu"
+        previous = _value(tried, "model")
+        model = previous or triage.sku or "bàn phím chưa rõ mẫu"
         done = [STEP_LABELS[t] for t in tried if t in STEP_LABELS and t != "check_scope"]
         skipped = [STEP_LABELS[s] for t in tried if (s := t.removeprefix("skipped:")) != t]
         known = any(
@@ -387,6 +415,9 @@ class SupportGuide:
             if known
             else "Chưa có hướng dẫn đúng mẫu và lỗi này."
         )
+        if previous and triage.sku and previous != triage.sku:
+            reason = "Mẫu bàn phím đã thay đổi, cần xác nhận lại thông tin."
+            missing.append(f"Xác nhận mẫu {previous} hay {triage.sku}")
         tried_text = f"đã {', '.join(done)}" if done else "chưa thử bước nào"
         summary = f"{model}, {fault}, {tried_text}."
         return SupportDecision(

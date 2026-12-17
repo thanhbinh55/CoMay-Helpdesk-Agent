@@ -172,7 +172,6 @@ TOPICS: dict[str, tuple[str, ...]] = {
         "khac ma",
         "ma khac",
         "ma sku khac",
-        "mau khac",
         "sku khac",
         "loai khac",
         "kb68 lay kb75",
@@ -337,9 +336,9 @@ SCOPES: dict[str, tuple[str, ...]] = {
         "1 nut",
     ),
 }
-_NAMED_KEY = re.compile(
-    r"\b(?:phim|nut) (?:[a-z]|f[0-9]{1,2}|[0-9]|cach|space|enter|shift|tab|esc|ctrl|alt)\b"
-)
+_KEY = r"(?:[a-z]|f[0-9]{1,2}|[0-9]|cach|space|enter|shift|tab|esc|ctrl|alt)"
+_NAMED_KEY = re.compile(rf"\b(?:phim|nut) ({_KEY})\b")
+_KEY_PAIR = re.compile(rf"\b(?:phim|nut) {_KEY} (?:va|voi) {_KEY}\b")
 _DURATION = re.compile(
     r"\b(?:[0-9]+|may|bao nhieu|nua|mot|hai|ba|vai|bon|nam|sau) (?:ngay|hom|thang|tuan|gio|nam)\b"
     r"|\b(?:tuan|thang|nam) (?:truoc|ngoai|roi)\b"
@@ -359,7 +358,13 @@ def find_concepts(text: str, groups: dict[str, tuple[str, ...]] = CONCEPTS) -> l
 
 def find_scope(text: str) -> str | None:
     """One key or many keys. "Many" wins, because "every key" may also name one of them."""
+    # Folding would turn the politeness marker "ạ" into key A and "mỗi" into "mọi".
+    text = normalise(re.sub(r"\bạ\b", "", text, flags=re.I))
+    if re.search(r"\b(?:mot|1) (?:phim|nut) hay nhieu\b", text):
+        return None
+    text = re.sub(rf"\bmoi (?=(?:phim|nut) {_KEY}\b)", "chi ", text)
     found = find_concepts(text, SCOPES)
-    if "many" in found:
+    named = set(_NAMED_KEY.findall(text))
+    if "many" in found or len(named) > 1 or _KEY_PAIR.search(text):
         return "many"
-    return "one" if found or _NAMED_KEY.search(normalise(text)) else None
+    return "one" if found or named else None

@@ -12,8 +12,8 @@ Mỗi lượt đưa ra đúng một câu hỏi hoặc một bước. Mọi bư�
 1. **Đọc tin nhắn.** Gọi `note(message, tried)` để ghi triệu chứng, phạm vi lỗi, bước đã làm và kết quả của bước vừa gợi ý. Lưu `tried` trong checkpoint.
 2. **Tìm FAQ.** Gọi `search_policy` qua gateway với `SupportGuide.query(...)` và SKU của khách. Chỉ dùng các đoạn được trả về.
 3. **Chọn một bước.** Gọi `SupportGuide.decide(...)`. Bỏ bước đã làm, bước khách không làm được và bước sai phạm vi.
-4. **Kiểm kết quả.** Hỏi "lỗi còn hay hết". Còn lỗi thì quay lại bước 1.
-5. **Kết thúc.** Hết lỗi thì đóng ca. Hết bước phù hợp hoặc không có tài liệu đúng mẫu thì bàn giao cho nhân viên.
+4. **Kiểm kết quả.** Bước `check_scope` chỉ hỏi phạm vi lỗi. Với bước sửa, hỏi lỗi còn hay hết. Nếu câu trả lời chưa rõ, hỏi lại kết quả một lần. Khi khách không thể làm bước trước, bỏ cả những bước phụ thuộc vào bước đó.
+5. **Kết thúc.** Chỉ đóng ca khi khách xác nhận đã hết lỗi. Khi khách đổi mẫu bàn phím giữa chừng, hết bước phù hợp hoặc thiếu tài liệu đúng mẫu, bàn giao cho nhân viên.
 
 | Kết quả `kind` | Việc tiếp theo | Trạng thái lượt |
 |---|---|---|

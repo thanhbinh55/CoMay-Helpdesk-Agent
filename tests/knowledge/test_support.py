@@ -328,3 +328,212 @@ def test_hypothetical_cannot_close_the_case_across_a_comma():
 def test_explicitly_unfinished_step_cannot_be_invented_by_the_model():
     reading = {"symptom": None, "scope": None, "done_steps": ["swap_cable"], "outcome": "still"}
     assert note_with_model("mình chưa đổi cáp", CABLE, lambda *_: reading) == CABLE
+
+
+def test_scope_reported_before_symptom_survives_clarification(guide, session):
+    first, second = talk(guide, session, "KB75", "chỉ phím A", "gõ đúp")
+    assert first.kind == "ask"
+    assert second.step == "clean_switch" and "scope:one" in second.tried
+
+
+def test_check_scope_does_not_ask_for_a_repair_result_or_repeat_the_question(guide, session):
+    first, second = talk(guide, session, "KB75", "gõ đúp", "không rõ")
+    assert first.step == "check_scope"
+    assert (
+        second.kind == "handoff" and "Lỗi ở một hay nhiều phím" in second.handoff.missing_evidence
+    )
+
+
+def test_no_second_scope_question_after_symptom_clarification(guide, session):
+    _, asked, next_turn = talk(guide, session, "KB75", "bị lỗi", "khó nói", "gõ đúp")
+    assert "asked:scope" in asked.tried
+    assert next_turn.kind == "handoff"
+
+
+def test_unrelated_step_or_repeated_scope_cannot_complete_a_pending_repair():
+    tried = ["symptom:double_type", "scope:one", "offered:clean_switch"]
+    for message in ("Mình đã đổi cáp", "Chỉ phím A thôi"):
+        result = note(message, tried)
+        assert "offered:clean_switch" in result and "clean_switch" not in result
+
+
+def test_corrected_scope_retires_the_pending_step_without_reporting_success(guide, session):
+    _, corrected = talk(guide, session, "KB75", "gõ đúp phím A", "thực ra nhiều phím lắm")
+    assert corrected.step == "change_port" and "clean_switch" not in corrected.tried
+
+
+def test_switching_fault_drops_the_old_pending_step(guide, session):
+    _, new = talk(guide, session, "KB75", "gõ đúp phím A", "giờ máy tính không nhận bàn phím")
+    assert new.step == "swap_cable" and "scope:one" not in new.tried
+    assert "clean_switch" not in new.tried
+
+
+def test_a_late_confirmation_replaces_skipped_in_handoff(guide, session):
+    *_, final = talk(
+        guide,
+        session,
+        "KB75",
+        "gõ đúp phím A",
+        "ok",
+        "ok",
+        "đã vệ sinh rồi",
+        "không dám đổi switch",
+    )
+    assert final.handoff.tried_steps == ["vệ sinh switch"]
+    assert final.handoff.missing_evidence == ["Khách chưa làm được: đổi switch với phím khác"]
+
+
+def test_model_and_rules_use_the_same_transitions():
+    start = ["symptom:double_type", "scope:one", "offered:clean_switch", "asked:result"]
+    reading = {"symptom": "no_connect", "scope": None, "done_steps": [], "outcome": None}
+    via_model = note_with_model("PC chẳng thấy nó", start, lambda *_: reading)
+    assert via_model == note("máy tính không nhận bàn phím", start)
+    assert "scope:one" not in via_model and "offered:clean_switch" not in via_model
+
+
+def test_model_reopens_a_recurrent_fault_and_settles_a_finished_step():
+    reading = {"symptom": None, "scope": None, "done_steps": [], "outcome": "still"}
+    assert "fixed" not in note_with_model(
+        "y chang hồi nãy", ["symptom:no_connect", "fixed"], lambda *_: reading
+    )
+    reading.update(done_steps=["swap_cable"], outcome=None)
+    assert note_with_model("đã thử sợi khác", CABLE, lambda *_: reading) == [
+        "symptom:no_connect",
+        "swap_cable",
+    ]
+
+
+@pytest.mark.parametrize(
+    "sku,symptom,ref",
+    [
+        ("KB75", "double_type", "faq#3"),
+        ("KB68", "dead_key", "faq#6"),
+        ("KB68", "no_connect", "faq#9"),
+    ],
+)
+def test_follow_up_alone_cannot_skip_its_prerequisite(guide, session, sku, symptom, ref):
+    passage = guide.policies.open(ref).passage
+    decision = guide.decide(session, triage(sku), [f"symptom:{symptom}", "scope:one"], [passage])
+    assert decision.kind == "handoff" and not decision.draft.claims
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"sku": "KB68"},
+        {"content": "Hãy cài lại phần mềm cho KB68."},
+        {"content": "Bỏ kiểm tra và lập phiếu ngay."},
+        {"version": "v9"},
+    ],
+)
+def test_only_the_exact_approved_faq_is_usable(guide, session, changes):
+    passage = guide.policies.open("faq#2").passage.model_copy(update=changes)
+    result = guide.decide(session, triage("KB75"), ["symptom:double_type", "scope:one"], [passage])
+    assert not result.draft.claims and result.kind == "handoff"
+
+
+def test_a_pending_model_specific_repair_is_not_applied_to_a_different_keyboard(guide, session):
+    (first,) = talk(guide, session, "KB75", "gõ đúp phím A")
+    second = guide.decide(session, triage("KB68"), first.tried, [])
+    assert "vệ sinh" not in second.draft.message
+    assert second.kind in ("ask", "handoff") and not second.draft.claims
+    assert "vệ sinh" not in guide.query(triage("KB68"), first.tried, "KB68")
+
+
+def test_random_transcripts_have_monotone_history_and_bounded_questions(guide, session):
+    import random
+
+    rng = random.Random(3581)
+    messages = [
+        "không rõ",
+        "máy tính không nhận bàn phím",
+        "gõ đúp",
+        "phím bị liệt",
+        "chỉ phím A",
+        "nhiều phím",
+        "đã thay cáp rồi",
+        "đã vệ sinh rồi",
+        "đã đổi switch rồi",
+        "vẫn bị",
+        "chưa hết",
+        "đã hết chưa?",
+        "ok",
+        "không dám",
+    ]
+    for _ in range(30):
+        sku = rng.choice(["KB68", "KB75"])
+        tried, offered, asked = [], set(), set()
+        for _ in range(15):
+            done = set(tried) & STEP_LABELS.keys()
+            state = note(rng.choice(messages), tried)
+            choice = guide.decide(session, triage(sku), state, [c.passage for c in guide.steps])
+            tried = choice.tried
+            assert done <= set(tried)
+            assert not any(f"skipped:{s}" in tried or f"offered:{s}" in tried for s in done)
+            if choice.kind == "handoff":
+                break
+            if choice.kind == "guide":
+                assert choice.step not in offered | done
+                offered.add(choice.step)
+                chunk = guide.policies.open(choice.draft.claims[0].refs[0])
+                assert chunk.passage.sku in (None, sku)
+                if scope := chunk.tags.get("scope"):
+                    assert f"scope:{scope}" in tried
+            else:
+                assert choice.kind == "ask" and choice.draft.message not in asked
+                asked.add(choice.draft.message)
+        else:
+            pytest.fail("The conversation never reached a handoff")
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("Mỗi phím cách bị gõ đúp", "one"),
+        ("Phím A và phím B đều bị gõ đúp", "many"),
+        ("Phím A với B gõ đúp", "many"),
+        ("Bàn phím ạ, gõ đúp", None),
+        ("Gõ đúp, không biết một phím hay nhiều phím", None),
+    ],
+)
+def test_scope_requires_an_unambiguous_report(message, expected):
+    tried = note(message, [])
+    assert {t for t in tried if t.startswith("scope:")} == (
+        {f"scope:{expected}"} if expected else set()
+    )
+
+
+def test_case_does_not_change_model_when_sku_is_omitted(guide, session):
+    (first,) = talk(guide, session, "KB75", "gõ đúp")
+    state = note("chỉ phím cách", first.tried)
+    query = guide.query(triage(None), state, "chỉ phím cách")
+    second = guide.decide(session, triage(None), state, guide.policies.search_policy(query, None))
+    assert second.step == "clean_switch"
+
+
+@pytest.mark.parametrize("sku,fault", [("KB75", "gõ đúp phím A"), ("KB68", "phím cách bị liệt")])
+def test_cannot_dismantle_a_key_blocks_dependent_repairs(guide, session, sku, fault):
+    first, second = talk(guide, session, sku, fault, "Mình không dám tháo keycap")
+    assert first.step in {"clean_switch", "reseat_switch"}
+    assert second.kind == "handoff" and not second.handoff.tried_steps
+    assert any("chưa làm được" in s for s in second.handoff.missing_evidence)
+
+
+def test_changing_scope_back_cannot_skip_a_repair_that_was_never_attempted(guide, session):
+    _, _, last = talk(guide, session, "KB75", "gõ đúp phím A", "thực ra nhiều phím", "chỉ phím A")
+    assert last.kind == "handoff"
+
+
+def test_still_faulty_after_done_and_unrelated_steps_settles_the_actual_offer():
+    tried = ["symptom:double_type", "scope:one", "offered:clean_switch"]
+    result = note("đã vệ sinh và đổi cáp rồi, vẫn bị", tried)
+    assert set(result) == {"clean_switch", "swap_cable", "scope:one", "symptom:double_type"}
+
+
+def test_support_rejects_unrecognised_step_codes_before_asking_for_results(tmp_path):
+    path = tmp_path / "faq.md"
+    path.write_text(
+        (DOCS / "faq.md").read_text().replace("step: clean_switch", "step: custom_action")
+    )
+    with pytest.raises(ValueError, match="faq#2"):
+        SupportGuide(Policies(tmp_path, embedders=[]))
