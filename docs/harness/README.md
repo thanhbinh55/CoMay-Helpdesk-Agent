@@ -3,7 +3,7 @@
 Một agent harness hoàn chỉnh viết bằng Python, chạy được trợ lý cửa hàng từ đầu đến cuối: hiểu yêu cầu, nhớ khách, tìm chính sách có nguồn, sửa lỗi
 bàn phím nhiều lượt, lập phiếu, đổi và hoàn hàng có người duyệt, bàn giao cho nhân viên.
 
-Harness nằm trong thư mục mới và dùng nguyên [hợp đồng v1](../team/CONTRACT.md). Bản demo LangGraph và code của các thành viên khác không bị sửa.
+Harness nằm trong thư mục mới và dùng nguyên [hợp đồng v1](../team/CONTRACT.md). LangGraph điều phối bên ngoài, harness chạy bên trong mỗi lượt. Code của các thành viên khác không bị sửa.
 
 ## Chạy thử
 
@@ -65,6 +65,25 @@ flowchart TD
 ```
 
 Model chỉ quyết định ở ô "Model đề xuất", "Triage" và "reviewer". Các ô còn lại là code.
+
+## LangGraph điều phối bên ngoài
+
+[`graph.py`](../../src/gomay/helpdesk/graph.py) giữ câu trả lời cho hai câu hỏi: ai làm bước tiếp theo, và thread đang dừng ở đâu. Harness lo mọi việc bên trong một lượt.
+
+```mermaid
+flowchart LR
+    S((Bắt đầu)) --> C["converse<br/>một lượt harness"]
+    C -- không có gì chờ --> E((Kết thúc))
+    C -- có yêu cầu chờ duyệt --> A["approval<br/>interrupt()"]
+    A -- nhân viên quyết định --> X["execute<br/>ghi và đối soát"] --> E
+```
+
+- Checkpoint lưu bền bằng SQLite trong `graph.db`, nên tắt máy khi đang chờ duyệt vẫn chạy tiếp đúng chỗ.
+- Khách nhắn câu khác trong lúc chờ thì graph quay lại `converse`, yêu cầu cũ vẫn chờ. Khách đổi ý thì yêu cầu bị hủy và không còn gì để duyệt.
+- Sai quyền không làm mất yêu cầu. Sập giữa lúc ghi thì `execute` chạy lại, đọc biên nhận trước nên không ghi hai lần.
+- Cửa hàng và nhật ký thread vẫn là nguồn sự thật. Mất file checkpoint vẫn duyệt tiếp được.
+
+`App.graph` có đúng hai hàm của hợp đồng v1 là `run_turn` và `resume`, nên `Runtime` của A có thể gọi thẳng sang.
 
 ## Các lớp
 

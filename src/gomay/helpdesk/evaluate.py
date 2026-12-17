@@ -130,7 +130,7 @@ def _play(case, app: App, label, model, home, runs, variant, use_mcp) -> list[Tu
             customer_id=customer,
             as_of=AS_OF,
         )
-        turns.append(app.agent.run_turn(session, message))
+        turns.append(app.graph.run_turn(session, message))
         for decision in case["staff_decisions"]:
             waiting = app.agent.pending()
             if not waiting:
@@ -140,14 +140,14 @@ def _play(case, app: App, label, model, home, runs, variant, use_mcp) -> list[Tu
                 old = app.agent.events.events
                 fresh = build_app(model, home=home, runs=runs, variant=variant, use_mcp=use_mcp)
                 fresh.agent.events.events[:0] = old
-                app.agent, app.shop = fresh.agent, fresh.shop
+                app.agent, app.graph, app.shop = fresh.agent, fresh.graph, fresh.shop
             approval = Approval(
                 request_id=waiting[0].request_id,
                 thread_id=waiting[0].session.thread_id,
                 at=DECIDED,
                 **decision,
             )
-            turns.append(app.agent.resume(waiting[0].session, approval))
+            turns.append(app.graph.resume(waiting[0].session, approval))
     return turns
 
 

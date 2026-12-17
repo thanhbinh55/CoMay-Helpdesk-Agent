@@ -17,6 +17,7 @@ from gomay.models.structured import ModelCall
 from .agent import ROOT, HelpdeskAgent, Settings
 from .desk import StaffDesk
 from .events import EventSink
+from .graph import HelpdeskGraph, open_checkpoints
 from .shop.mcp_client import McpShop
 from .shop.service import ShopService
 from .shop.store import ShopStore
@@ -28,6 +29,7 @@ LOCAL_TIME = timezone(timedelta(hours=7))
 @dataclass
 class App:
     agent: HelpdeskAgent
+    graph: HelpdeskGraph
     shop: ShopService | McpShop
     home: Path
 
@@ -75,4 +77,5 @@ def build_app(
         settings=settings,
         observers=observers,
     )
-    return App(agent, shop, home)
+    graph = HelpdeskGraph(agent, open_checkpoints(home / "graph.db"))
+    return App(agent, graph, shop, home)

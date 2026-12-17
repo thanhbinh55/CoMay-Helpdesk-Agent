@@ -5,6 +5,7 @@ description = "Gõ Mây · Helpdesk Agent"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "langgraph>=1,<2",
+    "langgraph-checkpoint-sqlite>=3",
     "mcp>=2.3,<3",
     "openai>=3.72,<4",
     "pydantic>=2.10,<3",

@@ -325,12 +325,12 @@ class HelpdeskAgent:
 
     def steer(self, session: Session, text: str) -> bool:
         """Add a message to the turn that is running for this thread. False when none is."""
-        loop = self._active.get(_key(session))
+        loop = self._active.get(thread_key(session))
         return loop is not None and loop.steer(redact(clean(text)))
 
     def open_thread(self, session: Session) -> Thread:
         """Threads are stored per customer, so equal thread names of two customers never meet."""
-        return self.threads.open(_key(session), observers=self.observers)
+        return self.threads.open(thread_key(session), observers=self.observers)
 
     def undo(self, session: Session) -> str | None:
         with self._thread(session) as thread:
@@ -354,11 +354,11 @@ class HelpdeskAgent:
 
     @contextmanager
     def _running(self, session: Session) -> Iterator[AgentLoop]:
-        loop = self._active[_key(session)] = self._loop()
+        loop = self._active[thread_key(session)] = self._loop()
         try:
             yield loop
         finally:
-            del self._active[_key(session)]
+            del self._active[thread_key(session)]
 
     def _host(self, session: Session, thread: Thread) -> Host:
         host = Host(session=session, shop=self.shop, emit=self.events.emit)
@@ -482,7 +482,7 @@ class _Scope(Plugin):
         self.run = run
 
 
-def _key(session: Session) -> str:
+def thread_key(session: Session) -> str:
     # A literal dot separates the two ids, so dots inside either id must be escaped.
     return ".".join(
         quote(log_id(value), safe="").replace(".", "%2E")

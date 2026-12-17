@@ -110,7 +110,7 @@ def ask(args) -> int:
     app = _app(args, watch=args.steps)
     try:
         session = app.session(args.customer, args.thread or f"T{uuid.uuid4().hex[:6]}", args.as_of)
-        turn = app.agent.run_turn(session, args.message)
+        turn = app.graph.run_turn(session, args.message)
         print(f"{turn.message}\n{DIM}[{turn.status}]{RESET}")
     finally:
         app.close()
@@ -129,7 +129,7 @@ def chat(args) -> int:
 
     def respond(text: str) -> None:
         try:
-            turn = app.agent.run_turn(session(), text, signal=signal)
+            turn = app.graph.run_turn(session(), text, signal=signal)
             print(f"\n{BOLD}Shop:{RESET} {turn.message}\n{DIM}[{turn.status}]{RESET}")
         except (SessionError, ValueError) as error:
             print(f"\n{error}")
@@ -236,13 +236,13 @@ def staff(args) -> int:
                 decision=args.action,
                 at=max(args.as_of or datetime.now(LOCAL_TIME), found.session.as_of),
             )
-            turn = app.agent.resume(found.session, approval)
+            turn = app.graph.resume(found.session, approval)
             print(f"[{turn.status}] Gửi khách: {turn.message}")
         elif args.action == "resume":
             found = next((p for p in app.agent.interrupted() if p.request_id == args.target), None)
             if found is None:
                 raise DeskError(f"Yêu cầu {args.target} không bị ngắt giữa chừng.")
-            turn = app.agent.resume(found.session, app.shop.decision(args.target))
+            turn = app.graph.resume(found.session, app.shop.decision(args.target))
             print(f"[{turn.status}] Gửi khách: {turn.message}")
         elif args.action == "claim":
             print(f"{args.actor} nhận ca {desk.claim(args.target, args.actor).case_id}.")
