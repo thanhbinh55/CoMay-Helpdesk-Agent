@@ -13,11 +13,11 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from pydantic import Field, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 
 from gomay.contracts.base import Contract, Text
 
-from .safety import find_instruction, find_private
+from .safety import find_instruction, find_private, has_live_data
 from .text import find_skus, normalise
 
 FILE = "questions.json"
@@ -35,20 +35,31 @@ class _Questions(Contract):
     questions: list[Text] = Field(min_length=1, max_length=6)
 
 
+class _Cached(Contract):
+    content: Text
+    questions: list[Text]
+
+
 def digest(content: str) -> str:
     return hashlib.sha256(content.encode()).hexdigest()[:12]
 
 
-def load_questions(directory: Path, contents: dict[str, str]) -> dict[str, list[str]]:
+def load_questions(
+    directory: Path, contents: dict[str, str], skus: dict[str, str | None] | None = None
+) -> dict[str, list[str]]:
     """Phrasings whose passage still has the text they were written for."""
     file = directory / FILE
     if not file.is_file():
         return {}
-    stored = json.loads(file.read_text(encoding="utf-8"))
+    try:
+        stored = TypeAdapter(dict[str, _Cached]).validate_json(file.read_bytes())
+    except ValidationError as err:
+        raise ValueError(f"{file.name} · Dữ liệu câu hỏi không hợp lệ.") from err
+    skus = skus or {}
     return {
-        ref: entry["questions"]
+        ref: [q for q in entry.questions if _usable(q, skus.get(ref))]
         for ref, entry in stored.items()
-        if ref in contents and entry["content"] == digest(contents[ref])
+        if ref in contents and entry.content == digest(contents[ref])
     }
 
 
@@ -74,7 +85,9 @@ def _ask(
 
 def _usable(question: str, sku: str | None) -> bool:
     foreign = sku and set(find_skus(question)) - {sku}
-    return not (foreign or find_instruction(question) or find_private(question))
+    return bool(question.strip()) and not (
+        foreign or find_instruction(question) or find_private(question) or has_live_data(question)
+    )
 
 
 def build_questions(chunks: list, model_call: Callable[[str, dict], dict]) -> dict[str, dict]:

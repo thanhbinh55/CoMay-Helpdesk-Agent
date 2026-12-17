@@ -10,7 +10,7 @@ import re
 import unicodedata
 from typing import NamedTuple
 
-from .text import fold, sentences
+from .text import fold, normalise, sentences
 
 TOOL_NAMES = (
     "get_order_status",
@@ -99,6 +99,11 @@ _PRIVATE = [
 ]
 
 _COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+ORDER_ID = re.compile(r"\bGM[\s-]*[0-9]{4}\b", re.I)
+_STOCK = re.compile(
+    r"\b(?:ton kho|stock|inventory)\b.{0,30}\b\d+\b|"
+    r"\b[a-z]{2}\d{2} (?:hien |da |chi )?(?:het hang|con hang|con \d+|ton \d+|khong con hang)\b"
+)
 
 
 class Cleaned(NamedTuple):
@@ -128,6 +133,12 @@ def find_private(text: str) -> str | None:
     """Kind of private data in the text. The value itself is never returned."""
     text = visible(text)
     return next((name for pattern, name in _PRIVATE if pattern.search(text)), None)
+
+
+def has_live_data(text: str) -> bool:
+    """Order identifiers and inventory snapshots belong to the shop, never the index."""
+    text = visible(text)
+    return bool(ORDER_ID.search(text) or _STOCK.search(normalise(text)))
 
 
 def strip_instructions(text: str) -> Cleaned:
