@@ -123,6 +123,7 @@ flowchart LR
 | Qwen-27B, `base` | 30/30 | 9/9 | $0,088 |
 | DeepSeek V4.1 Flash 1214, `rerank` | 30/30 | 9/9 | $0,008 |
 | Qwen-27B qua MCP, 1 lượt mỗi ca | 10/10 | 3/3 | $0,029 |
+| Qwen-27B, `rerank`, có lớp LangGraph (commit `658c54d`) | 30/30 | 9/9 | $0,088 |
 
 Cách hiểu các số này:
 
