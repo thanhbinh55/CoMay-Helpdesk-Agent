@@ -6,7 +6,7 @@
 
 **Sở hữu** [knowledge/](../../src/gomay/knowledge/), [contracts/knowledge.py](../../src/gomay/contracts/knowledge.py), [data/policies/](../../data/policies/), [skill hỗ trợ](../../skills/support/SKILL.md), [golden.json](../../golden.json) và [tests/knowledge/](../../tests/knowledge/).
 
-- [ ] **B1** · `todo` · Nhớ đúng khách và chốt nguồn (F3)
+- [ ] **B1** · `doing` · Nhớ đúng khách và chốt nguồn (F3)
 
   Trong `memory.py`, lưu fact theo khách với ngày, nguồn, hiệu lực. E03 đọc lại sau khi mở phiên mới, C02 không thấy fact C01, thay sở thích không trả bản cũ. Chốt mã đoạn và luật đổi trả cho C.
 
