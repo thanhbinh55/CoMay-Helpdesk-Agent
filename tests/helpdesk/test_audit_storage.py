@@ -42,3 +42,16 @@ def test_audit_is_synced_before_publication_and_private_by_default(session, tmp_
     sink.emit(event(session))
     assert sync == [0] and len(sink.events) == 1
     assert (tmp_path / "R1" / "audit.jsonl").stat().st_mode & 0o077 == 0
+
+
+def test_audit_resume_refuses_cross_run_data_and_ignores_foreign_files(tmp_path, session):
+    sink = EventSink(tmp_path)
+    sink.emit(event(session))
+    unrelated = tmp_path / "R1" / "notes.jsonl"
+    unrelated.write_text("unrelated")
+    sink.emit(event(session, "trace"))
+    assert unrelated.read_text() == "unrelated"
+    target = tmp_path / "R1" / "audit.jsonl"
+    target.write_text(event(session).model_copy(update={"run_id": "R2"}).model_dump_json() + "\n")
+    with pytest.raises(ValueError, match="lượt chạy"):
+        sink.emit(event(session))

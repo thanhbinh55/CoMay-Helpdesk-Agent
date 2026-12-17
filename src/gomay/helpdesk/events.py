@@ -3,7 +3,6 @@
 Share D1's redaction rules while keeping the cross-process lock and crash recovery of the CLI.
 """
 
-import json
 import os
 import threading
 from collections import defaultdict
@@ -72,9 +71,13 @@ class EventSink:
         if not self.directory:
             return 0
         last = 0
-        for path in self._path(run_id).glob("*.jsonl"):
+        for channel in ("trace", "audit"):
+            path = self._path(run_id) / f"{channel}.jsonl"
             if path.is_symlink():
                 raise ValueError("Từ chối ghi qua liên kết nhật ký.")
+
+            if not path.exists():
+                continue
 
             raw = path.read_bytes()
             complete = raw[: raw.rfind(b"\n") + 1]
@@ -82,5 +85,8 @@ class EventSink:
                 with path.open("r+b") as file:
                     file.truncate(len(complete))
             if complete:
-                last = max(last, json.loads(complete.rstrip().rsplit(b"\n", 1)[-1])["seq"])
+                previous = Event.model_validate_json(complete.rstrip().rsplit(b"\n", 1)[-1])
+                if previous.run_id != run_id or previous.channel != channel:
+                    raise ValueError("Nhật ký thuộc lượt chạy hoặc kênh khác.")
+                last = max(last, previous.seq)
         return last
