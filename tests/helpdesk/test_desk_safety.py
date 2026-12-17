@@ -86,3 +86,11 @@ def test_reply_history_does_not_mark_as_read(desk, session):
         desk.reply_history("H1", "M01")
     assert desk.unread(session) == [("S02", "Xin chào")]
     assert desk.reply_history("H1", "S02")[0]["seen"]
+
+
+def test_next_prioritizes_unknown_operations_and_skips_active(desk, session):
+    desk.open(session, "x", "x")
+    desk.open(session.model_copy(update={"thread_id": "T99"}), "x", "x", request_id="R24")
+    assert desk.next_case("M01").case_id == "H2"
+    assert desk.next_case("S01").case_id == "H1"
+    assert desk.next_case("S02") is None

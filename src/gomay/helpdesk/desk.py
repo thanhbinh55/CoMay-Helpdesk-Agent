@@ -140,6 +140,19 @@ class StaffDesk:
             where = "" if include_resolved else "WHERE status != 'RESOLVED'"
             return [_case(r) for r in db.execute(f"SELECT * FROM cases {where} ORDER BY id")]
 
+    def next_case(self, staff: str) -> Case | None:
+        """Claim the oldest urgent case under the same writer lock."""
+        with self._write() as db:
+            row = db.execute("""SELECT id FROM cases WHERE status='HUMAN_PENDING'
+                ORDER BY (json_extract(details,'$.request_id') IS NULL), id LIMIT 1""").fetchone()
+            if row is None:
+                return None
+            db.execute(
+                "UPDATE cases SET status='HUMAN_ACTIVE',assigned_to=? WHERE id=?",
+                (_name(staff), row["id"]),
+            )
+            return self._get(db, f"H{row['id']}")
+
     def claim(self, case_id: str, staff: str) -> Case:
         """First person wins, so a customer never gets two voices."""
         with self._write() as db:

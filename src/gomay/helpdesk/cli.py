@@ -251,6 +251,13 @@ def staff(args) -> int:
                     f"{c.case_id} · {c.customer_id}/{c.thread_id} · {c.status}{owner} · {c.reason}\n     {c.summary}"
                 )
             return 0
+        if args.action == "next":
+            case = desk.next_case(args.actor)
+            print(
+                f"{args.actor} nhận {case.case_id} · {case.summary}" if case else "Không có ca chờ."
+            )
+            return 0
+
         if not args.target:
             raise DeskError("Thiếu mã yêu cầu hoặc mã ca.")
         if args.action in ("approve", "reject", "revise"):
@@ -462,6 +469,7 @@ def parser() -> argparse.ArgumentParser:
             "reject",
             "revise",
             "resume",
+            "next",
             "claim",
             "release",
             "transfer",
