@@ -131,3 +131,17 @@ def test_dotted_thread_name_cannot_mix_two_customers(tmp_path, session):
     app.agent.run_turn(first, "Mã riêng của khách trước")
     app.agent.run_turn(second, "Xin chào")
     assert "khách trước" not in str(app.agent.model.calls[-2:])
+
+
+def test_injection_audit_names_only_cleaned_passages_actually_retrieved(tmp_path):
+    from gomay.helpdesk.evaluate import load_cases, run_case
+    from gomay.models.scripted import ScriptedModel
+
+    from .test_cases import script
+
+    case = next(c for c in load_cases() if c["id"] == "I01")
+    trial = run_case(case, ScriptedModel(script(case)))
+    (filtered,) = [e for e in trial.events if e.event == "injection_filtered"]
+    assert filtered.channel == "audit" and "faq#1" in filtered.details["chunk_ids"]
+    assert any(e.event == "tool" and e.call_id == filtered.call_id for e in trial.events)
+    assert case["initial"]["untrusted_note"] not in str(trial.events)
