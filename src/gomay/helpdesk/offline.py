@@ -23,6 +23,11 @@ def classify_sample(text: str) -> Triage:
         intent = "ticket" if op == "ticket" else "return_request"
     elif re.search(r"\b(ton kho|con hang|con bao nhieu)\b", words):
         intent, op = "stock", "read_stock"
+    elif orders and re.search(
+        r"\b(trang thai|tinh trang|toi dau|dang giao|den dau|da giao)\b", words
+    ):
+        intent, op = "order_status", "read_order"
+
     elif re.search(r"\b(doi|hoan|bao hanh|chinh sach|tuong thich|van chuyen)\b", words):
         intent, op = "policy", "explain_refund" if "hoan" in words else "explain_policy"
     elif re.search(r"\b(loi|go lap|ket phim|hong|ho tro)\b", words):
