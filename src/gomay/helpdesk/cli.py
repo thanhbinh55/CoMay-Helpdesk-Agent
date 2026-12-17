@@ -281,6 +281,11 @@ def staff(args) -> int:
         elif args.action == "note":
             desk.add_note(args.target, args.actor, " ".join(args.text))
             print("Đã lưu ghi chú nội bộ.")
+        elif args.action == "replies":
+            for r in desk.reply_history(args.target, args.actor):
+                status = "đã đọc" if r["seen"] else "chưa đọc"
+                print(f"{r['staff']} · {status} · {r['text']}")
+
         elif args.action == "notes":
             for row in desk.notes(args.target, args.actor):
                 print(f"{row['created_at']} UTC · {row['staff']} · {row['body']}")
@@ -462,6 +467,7 @@ def parser() -> argparse.ArgumentParser:
             "transfer",
             "note",
             "notes",
+            "replies",
             "reply",
             "resolve",
             "brief",

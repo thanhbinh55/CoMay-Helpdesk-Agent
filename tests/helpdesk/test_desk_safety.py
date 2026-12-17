@@ -75,3 +75,14 @@ def test_internal_notes_are_redacted_and_follow_owner_only(desk, session):
     (note,) = desk.notes("H1", "M01")
     assert note["staff"] == "S01" and "0901234567" not in note["body"]
     assert not desk.unread(session) and desk.current(session).summary == "Yêu cầu"
+
+
+def test_reply_history_does_not_mark_as_read(desk, session):
+    desk.open(session, "x", "x")
+    desk.claim("H1", "S02")
+    desk.reply("H1", "S02", "Xin chào")
+    assert not desk.reply_history("H1", "S02")[0]["seen"]
+    with pytest.raises(DeskError):
+        desk.reply_history("H1", "M01")
+    assert desk.unread(session) == [("S02", "Xin chào")]
+    assert desk.reply_history("H1", "S02")[0]["seen"]

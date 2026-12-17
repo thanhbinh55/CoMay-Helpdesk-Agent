@@ -151,6 +151,17 @@ class StaffDesk:
                 raise DeskError(f"Ca {case_id} không còn chờ người nhận.")
             return self._get(db, case_id)
 
+    def reply_history(self, case_id: str, staff: str) -> list[dict]:
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT staff,text,seen FROM replies WHERE case_id=? ORDER BY id",
+                    (_number(case_id),),
+                )
+            ]
+
     def add_note(self, case_id: str, staff: str, body: str) -> None:
         body = redact(body.strip())
         if not body or len(body) > 2000 or any(ord(c) < 32 and c not in "\t\n" for c in body):
