@@ -68,3 +68,23 @@ def test_missing_audit_on_disk_cannot_fall_back_to_memory(tmp_path, monkeypatch)
     with pytest.raises(RuntimeError, match="audit"):
         run_eval(mode="fixture", backend=backend, trials=1, case_ids=["E01"], output_dir=tmp_path)
     assert not (tmp_path / "summary.json").exists()
+
+
+def test_comparison_refuses_incomplete_or_inconsistent_measurements(tmp_path):
+    from evals.report import compare_batches
+
+    paths = []
+    for variant in ("base", "rerank"):
+        dest = tmp_path / variant
+        run_eval(mode="fixture", variant=variant, trials=1, case_ids=["E05"], output_dir=dest)
+        paths.append(dest / "summary.json")
+    assert not compare_batches(*paths)["release_blocked"]
+    path = tmp_path / "rerank" / "manifest.json"
+    original = json.loads(path.read_text())
+    for key in ("git_sha", "model_id", "suite_sha256", "prompt_version", "trials_per_case", "k"):
+        path.write_text(json.dumps({**original, key: "changed"}))
+        with pytest.raises(ValueError, match=key):
+            compare_batches(*paths)
+    (path.parent / ".running").touch()
+    with pytest.raises(ValueError, match="chưa hoàn tất"):
+        compare_batches(*paths)

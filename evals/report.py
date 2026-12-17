@@ -307,3 +307,41 @@ def verify_readme_matches_runs(
         if row not in readme_text:
             mismatches.append(f"README metric mismatch for {label!r}: expected {row!r}")
     return mismatches
+
+
+def compare_batches(base_path: Path, rerank_path: Path) -> dict[str, Any]:
+    """Validate comparability before attributing a change to reranking."""
+
+    def read(path, variant):
+        if (path.parent / ".running").exists():
+            raise ValueError(f"Đợt đo chưa hoàn tất: {path.parent}")
+        manifest = json.loads((path.parent / "manifest.json").read_text(encoding="utf-8"))
+        if manifest["variant"] != variant:
+            raise ValueError(f"Cần kết quả {variant} ở {path}.")
+        if manifest["mode"] == "live" and (
+            manifest["git_dirty"] or manifest["git_sha"] == "unknown"
+        ):
+            raise ValueError("So sánh live cần mã đã commit và thư mục Git sạch.")
+        return manifest, json.loads(path.read_text(encoding="utf-8"))
+
+    base, left = read(base_path, "base")
+    rerank, right = read(rerank_path, "rerank")
+    for key in (
+        "mode",
+        "git_sha",
+        "model_id",
+        "embedding_model_id",
+        "policy_version",
+        "prompt_version",
+        "skill_versions",
+        "k",
+        "trials_per_case",
+        "as_of",
+        "tool_mode",
+        "suite_sha256",
+    ):
+        if key not in base or key not in rerank or base[key] != rerank[key]:
+            raise ValueError(f"Hai đợt đo khác hoặc thiếu {key}.")
+    if set(left["cases"]) != set(right["cases"]):
+        raise ValueError("Hai bản tóm tắt không cùng tập ca.")
+    return compare_summaries(left, right)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import re
 import sys
@@ -25,7 +26,7 @@ from .harness import AS_OF, EvalBackend, FixtureBackend, LiveBackend
 from .report import (
     build_manifest,
     build_summary,
-    compare_summaries,
+    compare_batches,
     scan_batch_for_leaks,
 )
 from .scoring import score_golden, score_trial
@@ -142,6 +143,26 @@ def run_eval(
         raise ValueError(f"Thư mục đã có dữ liệu: {target_dir}. Hãy chọn thư mục mới.")
     (target_dir / ".running").touch(exist_ok=False)
 
+    meta = active_backend.metadata(variant)
+    manifest = build_manifest(
+        batch_id=target_dir.name,
+        mode=active_backend.mode,
+        model_id=meta["model_id"],
+        embedding_model_id=meta["embedding_model_id"],
+        prompt_version=meta["prompt_version"],
+        skill_versions=meta["skill_versions"],
+        policy_version=meta["policy_version"],
+        variant=variant,
+        as_of=AS_OF,
+        k=k,
+        trials_per_case=trials,
+        tool_mode=meta["tool_mode"],
+    )
+    inputs = [record.model_dump(mode="json") for record in [*suite, *queries]]
+    manifest["suite_sha256"] = hashlib.sha256(
+        json.dumps(inputs, sort_keys=True).encode()
+    ).hexdigest()
+
     def execute(pair):
         case, trial = pair
         run_id = f"{case.id}-t{trial}-{variant}"
@@ -178,21 +199,6 @@ def run_eval(
         k=k,
     )
 
-    meta = active_backend.metadata(variant)
-    manifest = build_manifest(
-        batch_id=target_dir.name,
-        mode=active_backend.mode,
-        model_id=meta["model_id"],
-        embedding_model_id=meta["embedding_model_id"],
-        prompt_version=meta["prompt_version"],
-        skill_versions=meta["skill_versions"],
-        policy_version=meta["policy_version"],
-        variant=variant,
-        as_of=AS_OF,
-        k=k,
-        trials_per_case=trials,
-        tool_mode=meta["tool_mode"],
-    )
     summary = build_summary(trial_results, golden_report)
 
     (target_dir / "manifest.json").write_text(
@@ -239,9 +245,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.compare is not None:
-        base_summary = json.loads(args.compare[0].read_text(encoding="utf-8"))
-        rerank_summary = json.loads(args.compare[1].read_text(encoding="utf-8"))
-        comparison = compare_summaries(base_summary, rerank_summary)
+        try:
+            comparison = compare_batches(*args.compare)
+        except (ValueError, OSError, KeyError) as exc:
+            parser.error(str(exc))
         print(json.dumps(comparison, ensure_ascii=False, indent=2))
         return 2 if comparison["release_blocked"] else 0
 

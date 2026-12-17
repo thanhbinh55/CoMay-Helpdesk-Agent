@@ -97,7 +97,7 @@ class FixtureBackend:
 
     def metadata(self, variant: Literal["base", "rerank"]) -> dict[str, Any]:
         return {
-            "model_id": f"fixture-deterministic-{variant}",
+            "model_id": "fixture-deterministic",
             "embedding_model_id": self.policies.embedding_model_id,
             "prompt_version": "v1-fixture",
             "skill_versions": {"support": "v1", "returns": "v1"},
