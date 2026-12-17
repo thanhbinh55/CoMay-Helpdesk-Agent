@@ -226,6 +226,10 @@ def staff(args) -> int:
         raise DeskError("Đã dừng xác thực nhân viên.") from None
     if not hmac.compare_digest(token.encode(), supplied.encode()):
         raise DeskError("Xác thực nhân viên thất bại.")
+    # Only the response and summary paths can call a model.
+    if args.action not in {"approve", "reject", "revise", "resume", "brief"}:
+        args.offline = True
+
     app = _app(args, watch=args.steps)
     desk = app.agent.desk
     try:

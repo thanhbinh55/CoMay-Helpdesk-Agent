@@ -1,0 +1,35 @@
+import pytest
+
+from gomay.helpdesk import cli
+from gomay.helpdesk.desk import StaffDesk
+
+
+@pytest.fixture
+def staff_cli(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GOMAY_STAFF_TOKEN", "local")
+    monkeypatch.setattr(cli, "load_env", lambda: None)
+    monkeypatch.setattr(cli, "getpass", lambda _: "local")
+    monkeypatch.setattr(cli, "model_from_env", lambda: pytest.fail("unexpected model"))
+
+    def run(*args):
+        code = cli.main(["--home", str(tmp_path), "staff", *args, "--actor", "S01"])
+        captured = capsys.readouterr()
+        return code, captured.out + captured.err
+
+    return run
+
+
+def test_case_operations_work_without_model_key(staff_cli, tmp_path, session):
+    desk = StaffDesk(tmp_path / "desk.db")
+    desk.open(session, "x", "Xử lý")
+    for args in [
+        ("list",),
+        ("next",),
+        ("note", "H1", "cáp lỗi"),
+        ("notes", "H1"),
+        ("reply", "H1", "Chào"),
+        ("replies", "H1"),
+        ("transfer", "H1", "S02"),
+    ]:
+        assert staff_cli(*args)[0] == 0
+    assert desk.current(session).assigned_to == "S02"
