@@ -179,11 +179,15 @@ def write_once(host: Host, request_id: str, call_id: str) -> Receipt:
     proposal, approval = host.shop.proposal(request_id), host.shop.decision(request_id)
     if proposal is None or approval is None:
         raise ToolError("STALE_APPROVAL", "Yêu cầu không còn hiệu lực. Cần lập đề xuất mới.")
-    for attempt in (1, 2):
-        call = proposal.write.model_copy(update={"call_id": f"{call_id}#{attempt}"})
-        result = host.call(call, proposal, approval)
-        if isinstance(result, Refusal) and result.error not in ("WRITE_UNKNOWN", "TIMEOUT"):
-            raise ToolError(result.error, result.hint)
+    # A crash can fall anywhere between the durable decision and the result log.
+    # On recovery, read first and allow one submission only after a definite absence.
+    for attempt in (0, 1) if host.recovering else (1, 2):
+        result = None
+        if attempt:
+            call = proposal.write.model_copy(update={"call_id": f"{call_id}#{attempt}"})
+            result = host.call(call, proposal, approval)
+            if isinstance(result, Refusal) and result.error not in ("WRITE_UNKNOWN", "TIMEOUT"):
+                raise ToolError(result.error, result.hint)
         check = host.call(
             OperationCall(
                 call_id=f"{call_id}#{attempt}r", args=OperationArgs(request_id=request_id)

@@ -147,16 +147,27 @@ class AgentLoop:
         actor: str,
         signal: AbortSignal | None = None,
         host: Any = None,
+        recover: bool = False,
     ) -> RunResult:
         """Continue a thread that waits for a decision. Each request can be answered once."""
         waiting = {p.request.request_id: p for p in pending_approvals(session)}
+        # Only hosts able to reconcile a durable transaction may resume a decided call.
+        if recover:
+            expected = {"request_id": request_id, "outcome": outcome.value, "actor": actor}
+            if not any(e.data == expected for e in session.of_type("approval.decided")):
+                raise SessionError("Quyết định không khớp với nhật ký.")
+            waiting = {
+                p.request.request_id: p for p in map(_pending, session.of_type("approval.asked"))
+            }
         if request_id not in waiting:
             raise SessionError(f"Không có yêu cầu {request_id} đang chờ trong hội thoại này.")
         if outcome is Outcome.DEFERRED:
             raise ValueError("A resume needs a final decision.")
         session.start_turn(request_id, kind="resume")
         run = self.new_run(session, signal, host)
-        return self._guarded(run, lambda r: self._continue(r, waiting[request_id], outcome, actor))
+        return self._guarded(
+            run, lambda r: self._continue(r, waiting[request_id], outcome, actor, recover)
+        )
 
     @classmethod
     def cancel(cls, session: Session, request_id: str, *, actor: str) -> bool:
@@ -189,9 +200,12 @@ class AgentLoop:
     def _open(self, run: RunState, text: str) -> Stop:
         return self._receive(run, text) or self._loop(run)
 
-    def _continue(self, run: RunState, pending: Pending, outcome: Outcome, actor: str) -> Stop:
+    def _continue(
+        self, run: RunState, pending: Pending, outcome: Outcome, actor: str, recover: bool
+    ) -> Stop:
         request = pending.request
-        self._decided(run.session, request.request_id, outcome, actor)
+        if not recover:
+            self._decided(run.session, request.request_id, outcome, actor)
         verdict = (
             "đã được duyệt, kết quả ở ngay dưới" if outcome is Outcome.ALLOWED else "bị từ chối"
         )
@@ -206,13 +220,18 @@ class AgentLoop:
             return Stop(StopReason.STUCK, "approved_call_changed", request.request_id)
         run.step = run.session.step = 1
         # A fresh call id: the old one already has its "waiting" result in history.
-        call = replace(pending.call, id=f"{pending.call.id}:{request.request_id}")
+        call = replace(
+            pending.call, id=f"{pending.call.id}:{request.request_id}:{run.session.turn}"
+        )
         run.session.append("step.started")
         run.session.append(
             "assistant.message",
             content="",
             tool_calls=[asdict(call)],
             finish_reason="harness",
+        )
+        run.session.append(
+            "tool.started", call_id=call.id, name=call.name, arguments=call.arguments
         )
         self._execute(run, [(call, _signature(call, prepared), replace(prepared, call=call))])
         return self._loop(run)

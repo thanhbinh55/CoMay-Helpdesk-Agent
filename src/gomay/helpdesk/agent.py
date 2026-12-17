@@ -251,8 +251,30 @@ class HelpdeskAgent:
             if outcome is Outcome.CANCELLED:
                 self.shop.cancel(approval.request_id)
             host = self._host(session, thread)
+            host.recovering = any(
+                e.data["request_id"] == approval.request_id
+                for e in thread.of_type("approval.decided")
+            )
+            if host.recovering:
+                resumed = {
+                    e.turn
+                    for e in thread.of_type("turn.started")
+                    if e.data["kind"] == "resume" and e.data["input"] == approval.request_id
+                }
+                for event in thread.of_type("turn.completed"):
+                    if event.turn in resumed and event.data["code"] != "crashed":
+                        return Turn(
+                            status=STATUS[StopReason(event.data["reason"])],
+                            message=event.data["answer"],
+                            request_id=approval.request_id,
+                        )
             result = self._loop().resume(
-                thread, approval.request_id, outcome, actor=approval.actor_id, host=host
+                thread,
+                approval.request_id,
+                outcome,
+                actor=approval.actor_id,
+                host=host,
+                recover=host.recovering,
             )
             return self._turn(result, host)
 
