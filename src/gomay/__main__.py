@@ -2,6 +2,7 @@ import argparse
 import hmac
 import os
 import sqlite3
+import sys
 from contextlib import closing
 from datetime import datetime, timedelta
 from getpass import getpass
@@ -16,6 +17,7 @@ from gomay.agent.planner import DEMO_MESSAGE, model_call, offline_model
 from gomay.agent.runtime import Runtime
 from gomay.agent.sample_shop import PEOPLE, SampleShop
 from gomay.contracts.agent import Session
+from gomay.contracts.quality import Event
 from gomay.contracts.shop import Approval
 from gomay.knowledge import memory, support
 from gomay.knowledge.retrieval import Policies
@@ -52,7 +54,31 @@ def demo(stock: str):
     print(turn.model_dump_json(indent=2))
 
 
-def build_agent(directory: Path, db: sqlite3.Connection, *, offline: bool) -> Runtime:
+def show_step(event: Event) -> None:
+    """Print only control flow. Customer text, tool arguments and model output stay private."""
+    details = event.details
+    if event.event == "model":
+        label = f"model {details['attempt']} · {details['purpose']}"
+    elif event.event == "decision":
+        label = f"chọn · {details['action']}"
+    elif event.event == "tool":
+        label = f"tool · {details['name']} · {'ok' if details['ok'] else 'lỗi'}"
+    elif event.event == "verify":
+        label = f"verify · {details['decision']}"
+    elif event.event == "turn_end":
+        label = (
+            f"{details['status']} · {details['model_calls']} model · {details['tool_calls']} tool"
+        )
+    elif event.event in {"checkpoint_pause", "loop_guard", "blocked", "decision_rejected"}:
+        label = event.event
+    else:
+        return
+    print(f"  → {label}", file=sys.stderr, flush=True)
+
+
+def build_agent(
+    directory: Path, db: sqlite3.Connection, *, offline: bool, steps: bool = False
+) -> Runtime:
     history = Conversations(db)
     # Prefer B1/B3 and D1 providers when they are present in the checkout.
     store = (
@@ -63,8 +89,14 @@ def build_agent(directory: Path, db: sqlite3.Connection, *, offline: bool) -> Ru
         if hasattr(events, "load_run_events")
         else EventLog()
     )
+
+    def emit(event: Event):
+        log.emit(event)
+        if steps:
+            show_step(event)
+
     policies = Policies(Path("data/policies"))
-    gateway = Gateway(directory / "demo.json", policies.search_policy, log.emit)
+    gateway = Gateway(directory / "demo.json", policies.search_policy, emit)
     shop = gateway if hasattr(gateway, "propose") else SampleShop(gateway, db)
     return Runtime(
         recall=store.recall,
@@ -74,7 +106,7 @@ def build_agent(directory: Path, db: sqlite3.Connection, *, offline: bool) -> Ru
         shop=shop,
         checkpoints=db,
         verify=verify,
-        emit=log.emit,
+        emit=emit,
         events=log.events,
         support=support.next_support_step if hasattr(support, "SupportGuide") else None,
         model=offline_model if offline else model_call,
@@ -154,6 +186,7 @@ def main() -> None:
     customer.add_argument("--thread", default="T1")
     customer.add_argument("--message")
     customer.add_argument("--offline", action="store_true")
+    customer.add_argument("--steps", action="store_true", help="Hiện các bước xử lý trên stderr.")
     operator = commands.add_parser("staff", help="Xem và duyệt yêu cầu của cửa hàng mẫu.")
     operator.add_argument(
         "action",
@@ -183,7 +216,9 @@ def main() -> None:
             except ValueError as error:
                 parser.error(str(error))
         else:
-            agent = build_agent(directory, db, offline=args.offline or not os.getenv("MODEL_ID"))
+            agent = build_agent(
+                directory, db, offline=args.offline or not os.getenv("MODEL_ID"), steps=args.steps
+            )
             chat(agent, args)
 
 

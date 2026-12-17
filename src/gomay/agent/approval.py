@@ -17,8 +17,6 @@ from gomay.contracts.shop import (
     Proposal,
     Receipt,
     ReturnCall,
-    SearchCall,
-    SearchResult,
     TicketCall,
     WriteResult,
 )
@@ -184,13 +182,8 @@ class Approvals:
         else:
             refund = steps.action == "refund"
             query = "hoàn đúng số tiền thực trả" if refund else "Sản phẩm đổi phải cùng mã SKU"
-            result = run.read(
-                SearchCall(call_id=call_id(), args={"query": query, "sku": order.sku})
-            )
             ref = "hoan-tien#1" if refund else "doi-tra#3"
-            if not isinstance(result, SearchResult) or not any(
-                p.chunk_id == ref and p.sku in (None, order.sku) for p in result.data
-            ):
+            if not any(p.chunk_id == ref for p in steps.search(query)):
                 raise StopTurn("HUMAN_PENDING", "Cần kiểm tra chính sách đổi trả.")
             call = ReturnCall(
                 call_id=call_id(),

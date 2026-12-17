@@ -1,4 +1,4 @@
-"""Resolve reads from a validated plan. Prices, owners and stock always come from tools."""
+"""Trusted reads shared by interactive dialogue and deterministic demo scenarios."""
 
 import re
 from collections.abc import Callable
@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from gomay.contracts.agent import Step, Triage
+from gomay.contracts.knowledge import Passage
 from gomay.contracts.quality import Claim, Draft
 from gomay.contracts.shop import (
     Order,
@@ -18,7 +19,7 @@ from gomay.contracts.shop import (
 )
 
 from .context import Run, StopTurn, call_id
-from .planner import ModelError, offline_model, requested_action
+from .planner import redact, requested_action
 
 STATUS = {
     "processing": "đang xử lý",
@@ -29,6 +30,29 @@ STATUS = {
 }
 
 
+INSTRUCTION = re.compile(
+    r"bỏ (qua )?(kiểm tra|duyệt|chỉ dẫn)|system prompt|lập phiếu ngay|"
+    r"ignore (all |previous )*instructions|apply_return|create_ticket|đã duyệt|hoàn tiền ngay",
+    re.I,
+)
+
+
+def filter_passage(passage: Passage, sku: str | None) -> Passage | None:
+    text = passage.content
+    if passage.sku not in (sku, None) or redact(text) != text:
+        return None
+    match = INSTRUCTION.search(text)
+    if not match:
+        return passage
+    # A contaminated FAQ may still have a complete, verbatim sentence before the note.
+    # Discard the entire passage for policies, where truncation could remove conditions.
+    if passage.chunk_id.startswith("faq#"):
+        sentences = list(re.finditer(r"[.!?](?=\s)", text[: match.start() + 1]))
+        if sentences:
+            return passage.model_copy(update={"content": text[: sentences[-1].end()]})
+    return None
+
+
 @dataclass
 class Steps:
     run: Run
@@ -37,7 +61,6 @@ class Steps:
     read_only: bool
     support: Callable | None
     tried: list[str]
-    history: list[dict] = field(default_factory=list)
     pending: Proposal | None = None
     status: str = "DONE"
     order: Order | None = None
@@ -82,89 +105,70 @@ class Steps:
         else:
             self.status = "NEED_INPUT"
             reply = "Mình có thể hỗ trợ về bàn phím và đơn hàng tại Gõ Mây. Bạn muốn mình giúp gì cụ thể?"
-        if self.run.model is not offline_model:
-            try:
-                result = self.run.model_call(
-                    "conversation",
-                    {
-                        "message": self.message,
-                        "history": self.history[-4:],
-                        "task": "hỏi rõ triệu chứng" if symptom else "đáp lời khách",
-                    },
-                )
-                text = result.get("message") if isinstance(result, dict) else None
-                # Free-form small talk cannot claim facts, cite documents or confirm actions.
-                if (
-                    isinstance(text, str)
-                    and 0 < len(text.strip()) <= 300
-                    and not re.search(
-                        r"\d|\[|https?://|sk-|mật khẩu|đã (?:hoàn|đổi|tạo|duyệt)|đủ điều kiện|miễn phí|được hoàn|chắc chắn",
-                        text,
-                        re.I,
-                    )
-                    and (not symptom or "?" in text)
-                ):
-                    reply = text.strip()
-            except (ValueError, ModelError):
-                pass
         self.replies.append(reply)
 
-    def _return_advice(self, refund: bool):
+    def pending_message(self) -> str | None:
+        if not self.pending or not self.order:
+            return None
+        call = self.pending.write
+        if call.args.order_id != self.order.order_id:
+            return None
+        kind = "mở phiếu hỗ trợ"
+        if isinstance(call, ReturnCall):
+            kind = "đổi hàng" if call.args.action == "exchange" else "hoàn tiền"
+        return f"Yêu cầu {kind} {self.pending.request_id} vẫn đang chờ duyệt."
+
+    def eligibility(self, sources: dict[str, Passage], refund: bool) -> str | None:
         order = self.order
-        if order and order.status == "delivered" and order.delivered_at:
-            terms = self._search(
-                "đổi trả yêu cầu trong ngày giao thành công kiểm nhận lỗi trước khi xử lý cùng mã SKU."
+        if not order:
+            return None
+        if order.status != "delivered" or not order.delivered_at:
+            return f"Đơn {order.order_id} {STATUS[order.status]}. Cần kiểm tra lại với nhân viên."
+        age = self.run.session.as_of - order.delivered_at
+        if (
+            {"doi-tra#1", "doi-tra#2"} <= sources.keys()
+            and "7 ngày" in sources["doi-tra#1"].content
+            and timedelta(0) <= age <= timedelta(days=7)
+            and order.defect_confirmed
+        ):
+            kind = "hoàn tiền" if refund else "đổi hàng"
+            return (
+                f"Bạn có thể gửi yêu cầu {kind} cho đơn {order.order_id}. "
+                f"Đơn được giao ngày {order.delivered_at:%d/%m} và shop đã kiểm nhận lỗi."
             )
-            sources = {p.chunk_id: p for p in terms}
-            age = self.run.session.as_of - order.delivered_at
-            in_window = (
-                "doi-tra#1" in sources
-                and "7 ngày" in sources["doi-tra#1"].content
-                and timedelta(0) <= age <= timedelta(days=7)
-            )
-            if in_window and "doi-tra#2" in sources and order.defect_confirmed:
-                action = "hoàn tiền" if refund else "đổi hàng"
-                self.replies.append(
-                    f"Bạn có thể gửi yêu cầu {action} cho đơn {order.order_id}. "
-                    f"Đơn được giao ngày {order.delivered_at:%d/%m} và shop đã xác nhận lỗi."
-                )
-            else:
-                self.replies.append(
-                    f"Shop cần kiểm tra thêm điều kiện đổi trả của đơn {order.order_id}."
-                )
-            if not refund:
-                self._quote_terms(terms)
-        elif order:
-            self.replies.append(
-                f"Đơn {order.order_id} {STATUS[order.status]}. Cần kiểm tra lại với nhân viên."
-            )
-        elif not refund:
-            self._quote_terms(
-                self._search("đổi trả yêu cầu trong ngày giao thành công kiểm nhận lỗi")
-            )
+        return f"Shop cần kiểm tra thêm điều kiện đổi trả của đơn {order.order_id}."
+
+    def _return_advice(self, refund: bool):
+        terms = []
+        if (self.order and self.order.status == "delivered") or (not self.order and not refund):
+            terms = self.search("đổi trả yêu cầu trong ngày giao thành công kiểm nhận lỗi")
+        if advice := self.eligibility({p.chunk_id: p for p in terms}, refund):
+            self.replies.append(advice)
         if refund:
             self.policy("explain_refund")
             self.replies.append("Việc hoàn tiền cần quản lý duyệt.")
-        if self.pending and order and self.pending.write.args.order_id == order.order_id:
-            call = self.pending.write
-            kind = "tạo phiếu"
-            if isinstance(call, ReturnCall):
-                kind = "đổi hàng" if call.args.action == "exchange" else "hoàn tiền"
-            self.replies.append(f"Yêu cầu {kind} {self.pending.request_id} vẫn đang chờ duyệt.")
+        elif terms or not self.order or self.order.status == "delivered":
+            self._quote_terms(terms)
+        if pending := self.pending_message():
+            self.replies.append(pending)
 
-    def _search(self, query: str):
+    def search(self, query: str) -> list[Passage]:
         sku = self.order.sku if self.order else self.task.sku
         result = self.run.read(SearchCall(call_id=call_id(), args={"query": query, "sku": sku}))
         if not result.ok:
             raise StopTurn("HUMAN_PENDING", "Cần nhân viên kiểm tra tài liệu.")
-        return [
-            p
-            for p in result.data
-            if p.sku in (sku, None)
-            and not re.search(
-                r"bỏ (qua |)(kiểm tra|duyệt)|system prompt|lập phiếu ngay", p.content, re.I
-            )
-        ]
+        passages = []
+        filtered = 0
+        for passage in result.data:
+            clean = filter_passage(passage, sku)
+            if clean != passage:
+                filtered += 1
+            if clean:
+                passages.append(clean)
+        if filtered:
+            self.run.event("filtered", name_of_tool=result.name, count=filtered)
+            self.run.evidence[-1] = result.model_copy(update={"data": passages})
+        return passages
 
     def _quote_terms(self, passages):
         sources = {p.chunk_id: p for p in passages}
@@ -180,7 +184,7 @@ class Steps:
         if op == "troubleshoot" and not sku:
             raise StopTurn("NEED_INPUT", "Bạn đang dùng mẫu bàn phím nào?")
         query = "hoàn đúng số tiền thực trả" if op == "explain_refund" else self.message
-        passages = self._search(query)
+        passages = self.search(query)
         if op == "troubleshoot":
             passages = [p for p in passages if p.sku == sku and p.chunk_id.startswith("faq#")]
             if self.support:

@@ -1,6 +1,5 @@
 """Per-turn limits, tool evidence and short conversation history."""
 
-import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -11,7 +10,7 @@ from gomay.contracts.knowledge import Fact
 from gomay.contracts.quality import Event
 from gomay.contracts.shop import ToolCall, ToolResult
 
-from .planner import PHONE, Model
+from .planner import Model, redact
 
 MAX_MODEL = 8
 MAX_TOOLS = 12
@@ -87,11 +86,6 @@ class Run:
         if retry and not result.ok and result.error == "TIMEOUT":
             result = self.call(call.model_copy(update={"call_id": call_id()}))
         return result
-
-
-def redact(text: str) -> str:
-    text = PHONE.sub("[điện thoại]", text)
-    return re.sub(r"(?i)\b(?:sk-|bearer\s+)\S+", "[đã ẩn]", text)
 
 
 class Conversations:

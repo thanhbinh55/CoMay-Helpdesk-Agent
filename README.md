@@ -32,6 +32,14 @@ uv run --locked python -m gomay chat --offline --customer C01 --thread T1
 
 **Dùng FIT-AI.** Tạo `.env` từ [.env.example](.env.example) khi chưa có file, điền `MODEL_API_KEY` và chạy `uv run --locked python -m gomay chat --customer C01`. CLI đọc `.env` trong thư mục hiện tại. Model mặc định trong file mẫu là `Qwen-27B`. Cờ `--offline` chọn bộ phân loại theo quy tắc. Gõ `/quit` để thoát.
 
+Để theo dõi từng lần gọi model, tra cứu và kiểm chứng trên stderr, dùng một thread riêng.
+
+```bash
+uv run --locked python -m gomay chat --customer C01 --thread thu-nghiem --steps
+```
+
+Thử hỏi “Đơn GM1024 tới đâu rồi?”, rồi nói “Nhưng đơn này bị lỗi” và “Mình được đổi trong bao lâu?”. Agent tìm lại mã đơn từ lời khách trong cùng thread và đọc lại dữ liệu trước khi tư vấn.
+
 **Thử duyệt.** Đặt mật khẩu cục bộ riêng cho `GOMAY_STAFF_TOKEN` (S01) và `GOMAY_MANAGER_TOKEN` (M01) trong `.env`. Trong chat C01, nhập “Đổi KB75 bị lỗi trong đơn GM1026.” rồi mở terminal khác. Thay R24 trong ví dụ bằng mã phiếu nhận được.
 
 ```bash
@@ -59,7 +67,26 @@ Agent xác minh đơn, đối chiếu chính sách và tra tồn kho KB68. Kết
 
 [Sơ đồ vector](docs/architecture.svg) · [Excalidraw](GoMay-Harness.excalidraw) · [Thiết kế và tiêu chí nghiệm thu](GoMay-Helpdesk-Agent.pdf)
 
-Một agent dùng hai kỹ năng chuyên biệt cho **hỗ trợ kỹ thuật** và **đổi trả**. LLM đề xuất kế hoạch. LangGraph kiểm tra điều kiện chuyển nhánh và quyền thực thi. Công cụ MCP cung cấp dữ liệu đơn hàng và tồn kho. RAG cung cấp chính sách và hướng dẫn kỹ thuật.
+Với model thật, [LangGraph](src/gomay/agent/runtime.py) chạy một vòng lặp trong mỗi lượt chat. Sau khi phân loại, [model chọn từng hành động](src/gomay/agent/dialogue.py) dựa trên kết quả vừa nhận. Ở chế độ `--offline` và `demo`, ứng dụng chạy danh sách bước mẫu. Cả hai dùng chung gateway, giới hạn và kiểm tra phê duyệt.
+
+```mermaid
+flowchart LR
+    C[Phân loại] --> D[Chọn bước tiếp theo]
+    D --> R[Đọc đơn, tồn kho hoặc tài liệu]
+    R --> D
+    D --> V[Kiểm chứng câu trả lời]
+    V -->|Cần sửa| S[Sửa lời đáp một lần]
+    S --> V
+    V -->|Đạt| E[Trả lời khách]
+    V -->|Vẫn sai| H[Chờ nhân viên]
+    D -->|Khách yêu cầu thao tác| P[Lập đề xuất]
+    P --> W[Chờ duyệt]
+    W -->|Đúng phiên và quyền| X[Ghi và đối soát]
+```
+
+- Mỗi lượt có tối đa 8 lần gọi model và 12 lần gọi tool, tính cả lần thử lại. Model gửi JSON theo tập hành động được phép. Ứng dụng xác định khách, mã đơn, SKU và quyền từ phiên cùng dữ kiện đã kiểm tra.
+- [Bước soạn lời đáp](src/gomay/agent/replies.py) ghép câu chữ của model với dữ liệu vừa tra và trích dẫn nguyên văn. Nhánh sửa lời đáp chỉ được quay lại bước kiểm chứng.
+- [Đồ thị phê duyệt](src/gomay/agent/approval.py) lưu đề xuất và bộ đếm theo mã yêu cầu trong SQLite. Khách có thể hỏi tiếp khi chờ duyệt. Ví dụ, hỏi về quyền hoàn tiền vẫn giữ nguyên phiếu đổi hàng. Lệnh ghi chỉ chạy sau khi nhân viên xác thực và duyệt đúng yêu cầu.
 
 ### Sơ đồ chi tiết
 

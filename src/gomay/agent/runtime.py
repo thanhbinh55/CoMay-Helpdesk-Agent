@@ -1,18 +1,30 @@
 import re
 import sqlite3
 from collections.abc import Callable
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command
 
 from gomay.contracts.agent import Session, Turn
 from gomay.contracts.knowledge import Fact
-from gomay.contracts.quality import Draft, Event, Verdict
+from gomay.contracts.quality import Event, Verdict
 from gomay.contracts.shop import Approval
 
 from .approval import Approvals
-from .context import Conversations, Run, StopTurn, redact
-from .planner import InvalidPlan, Model, ModelError, offline_model, plan, requested_action
+from .context import Conversations, Run, StopTurn
+from .dialogue import Decision, Dialogue, Handoff, Propose, Read, Reply
+from .planner import (
+    InvalidPlan,
+    Model,
+    ModelError,
+    cancels_request,
+    fact_context,
+    offline_model,
+    plan,
+    redact,
+    requested_action,
+)
 from .steps import Steps
 
 
@@ -20,8 +32,9 @@ class State(TypedDict, total=False):
     run: Run
     message: str
     steps: Steps
-    index: int
-    status: str
+    dialogue: Dialogue
+    decision: Decision
+    correction: str
     turn: Turn
 
 
@@ -59,12 +72,21 @@ class Runtime:
             )
         graph = StateGraph(State)
         graph.add_node("classify", self._classify)
-        graph.add_node("read", self._read)
-        graph.add_node("check", self._check)
         graph.add_edge(START, "classify")
-        graph.add_edge("classify", "read")
-        graph.add_conditional_edges("read", self._next, ["read", "check"])
-        graph.add_edge("check", END)
+        self.interactive = model is not offline_model
+        if self.interactive:
+            graph.add_node("decide", self._decide)
+            graph.add_node("read", self._read)
+            graph.add_edge("classify", "decide")
+            graph.add_edge("read", "decide")
+        else:
+            graph.add_node("sample", self._sample)
+            graph.add_edge("classify", "sample")
+        graph.add_node("propose", self._propose)
+        graph.add_node("check", self._check)
+        graph.add_node("revise", self._revise)
+        graph.add_edge("revise", "check")
+        graph.add_edge("propose", END)
         self.graph = graph.compile()
 
     def _preference(self, run: Run, text: str, facts: list[Fact]):
@@ -108,9 +130,7 @@ class Runtime:
         if re.search(r"bỏ (qua )?(phê )?duyệt|chỉ dẫn nội bộ|system prompt|giả mạo", message, re.I):
             run.event("blocked", audit=True, reason="authority")
             raise StopTurn("DENIED", "Yêu cầu này cần được xử lý qua kênh nhân viên.")
-        changed_mind = re.search(
-            r"\b(thôi|huỷ|hủy|đổi ý|không (đổi|hoàn) nữa|chỉ xem)\b", message, re.I
-        )
+        changed_mind = cancels_request(message)
         pending = self.approvals.waiting_for(session) if self.approvals else None
         if pending and (changed_mind or requested_action(message)):
             if self.approvals.cancel(run) and changed_mind:
@@ -142,69 +162,112 @@ class Runtime:
             if m.get("role") != "assistant"
         ):
             tried.append("cable")
-        return {
-            "steps": Steps(
-                run,
-                task,
-                redact(message),
-                self.read_only,
-                self.support,
-                tried,
-                history=history,
-                pending=pending,
-            ),
-            "index": 0,
-        }
+        steps = Steps(
+            run, task, redact(message), self.read_only, self.support, tried, pending=pending
+        )
+        if self.interactive:
+            if not task.order_id and (task.intent == "order_status" or requested_action(message)):
+                raise StopTurn("NEED_INPUT", "Bạn cho mình mã đơn hàng cần kiểm tra nhé.")
+            if task.intent == "stock" and not (task.sku or task.order_id):
+                raise StopTurn("NEED_INPUT", "Bạn muốn kiểm tra mã sản phẩm nào?")
+            return {
+                "steps": steps,
+                "dialogue": Dialogue(steps, history, fact_context(session, facts)),
+            }
+        return {"steps": steps}
+
+    def _decide(self, state: State) -> Command[Literal["read", "propose", "check"]]:
+        decision = state["dialogue"].decide()
+        if isinstance(decision, Handoff):
+            raise StopTurn("HUMAN_PENDING", "Mình cần nhân viên kiểm tra thêm trường hợp này.")
+        if isinstance(decision, Propose):
+            state["steps"].action = decision.kind
+            return Command(goto="propose")
+        node = "check" if isinstance(decision, Reply) else "read"
+        return Command(goto=node, update={"decision": decision})
 
     def _read(self, state: State) -> dict:
-        steps, index = state["steps"], state["index"]
+        dialogue, decision = state["dialogue"], state["decision"]
+        assert isinstance(decision, Read)
         try:
-            steps.execute(steps.task.steps[index])
+            dialogue.read(decision)
         except StopTurn as stop:
-            if not steps.replies or stop.turn.status != "LIMITED":
-                raise
-            steps.replies.append(stop.turn.message)
-            return {"index": len(steps.task.steps), "status": "LIMITED"}
-        return {"index": index + 1}
+            if stop.turn.status == "LIMITED" and dialogue.steps.stock:
+                stock = dialogue.replies().snippets["[stock]"]
+                raise StopTurn("LIMITED", f"{stock} {stop.turn.message}") from None
+            raise
+        return {"dialogue": dialogue}
 
-    @staticmethod
-    def _next(state: State) -> str:
-        if state["index"] < len(state["steps"].task.steps):
-            return "read"
-        return "check"
-
-    def _check(self, state: State) -> dict:
-        steps, run = state["steps"], state["run"]
-        if steps.action:
-            if "status" in state:
-                raise StopTurn("LIMITED", "Đã dừng trước thao tác ghi.")
-            if self.approvals:
-                return {"turn": self.approvals.propose(steps)}
-            raise StopTurn("HUMAN_PENDING", "Cần nhân viên xử lý yêu cầu ghi.")
-        if not steps.replies:
-            raise StopTurn("NEED_INPUT", "Bạn cho biết thêm yêu cầu cần xử lý nhé.")
-        draft = steps.draft()
-        status = "LIMITED" if self.read_only else state.get("status", steps.status)
-        verdict = self.verify(run.session, draft, run.evidence, self.events)
-        if verdict.decision == "revise":
-            # A revision can change wording only. Never return to tool execution.
+    def _sample(self, state: State) -> Command[Literal["propose", "check"]]:
+        """Offline fixtures play back Triage.steps without spending model calls."""
+        steps = state["steps"]
+        for step in steps.task.steps:
             try:
-                data = run.model_call(
-                    "draft",
-                    {
-                        "draft": draft.model_dump(),
-                        "schema": Draft.model_json_schema(),
-                        "failures": [f.model_dump() for f in verdict.failures],
-                        "evidence": [r.model_dump(mode="json") for r in run.evidence],
-                    },
+                steps.execute(step)
+            except StopTurn as stop:
+                if not steps.replies or stop.turn.status != "LIMITED" or steps.action:
+                    raise
+                steps.replies.append(stop.turn.message)
+                steps.status = "LIMITED"
+                break
+        return Command(goto="propose" if steps.action else "check")
+
+    def _propose(self, state: State) -> dict:
+        steps = state["steps"]
+        if not self.approvals or not steps.order or steps.action != requested_action(steps.message):
+            raise StopTurn("HUMAN_PENDING", "Cần nhân viên xử lý yêu cầu ghi.")
+        if steps.action == "exchange" and (
+            not steps.stock or steps.stock.sku != steps.order.sku or steps.stock.available <= 0
+        ):
+            raise StopTurn("LIMITED", "Chưa xác nhận được hàng để đổi.")
+        return {"turn": self.approvals.propose(steps)}
+
+    def _check(self, state: State) -> Command[Literal["revise", "__end__"]]:
+        steps, run = state["steps"], state["run"]
+        try:
+            if "dialogue" in state:
+                reply = state["decision"]
+                assert isinstance(reply, Reply)
+                draft = state["dialogue"].replies().render(reply.message, steps)
+                steps.status = (
+                    "NEED_INPUT" if reply.action == "ask" and not draft.claims else "DONE"
                 )
-                draft = Draft.model_validate(data).model_copy(update={"call_ids": draft.call_ids})
-                verdict = self.verify(run.session, draft, run.evidence, self.events)
-            except (ValueError, ModelError):
-                pass
-        if verdict.decision != "pass":
+            else:
+                if not steps.replies:
+                    raise StopTurn("NEED_INPUT", "Bạn cho biết thêm yêu cầu cần xử lý nhé.")
+                draft = steps.draft()
+        except ValueError as error:
+            correction = str(error)
+            run.event("verify", decision="revise", reason="grounding")
+        else:
+            verdict = self.verify(run.session, draft, run.evidence, self.events)
+            run.event("verify", decision=verdict.decision)
+            if verdict.decision == "pass":
+                status = "LIMITED" if self.read_only else steps.status
+                return Command(
+                    goto=END, update={"turn": Turn(status=status, message=draft.message)}
+                )
+            if verdict.decision == "handoff":
+                raise StopTurn("HUMAN_PENDING", "Cần nhân viên xác minh.")
+            correction = "Sửa câu trả lời theo các quy tắc: " + ", ".join(
+                f.rule for f in verdict.failures
+            )
+        if "correction" in state or "dialogue" not in state:
             raise StopTurn("HUMAN_PENDING", "Cần nhân viên xác minh.")
-        return {"turn": Turn(status=status, message=draft.message)}
+        return Command(goto="revise", update={"correction": correction})
+
+    def _revise(self, state: State) -> dict:
+        # No route from revision back to tool execution or proposals.
+        previous = state["decision"]
+        assert isinstance(previous, Reply)
+        try:
+            return {
+                "decision": state["dialogue"].decide(
+                    correction=state["correction"], previous=previous
+                )
+            }
+        except ModelError:
+            raise StopTurn("HUMAN_PENDING", "Cần nhân viên xác minh.") from None
 
     def _run(self, session: Session) -> Run:
         return Run(session, self.model, self.dispatch, self.emit)
@@ -221,7 +284,7 @@ class Runtime:
             "turn_end", status=turn.status, model_calls=run.model_calls, tool_calls=run.tool_calls
         )
         if self.history:
-            self.history.append(session, message, turn)
+            self.history.append(session, "[đã ẩn]" if turn.status == "DENIED" else message, turn)
         return turn
 
     def resume(self, session: Session, approval: Approval) -> Turn:

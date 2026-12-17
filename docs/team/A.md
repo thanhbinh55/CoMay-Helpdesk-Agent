@@ -16,6 +16,8 @@
 
   Nối `runtime.py` với B1/B2, C1 và D1. Thêm `seed`, `chat`. Đọc GM1025 đúng chủ, KB75 còn 2. E02 chặn lần lặp thứ ba, dừng ở 8 lần gọi model hoặc 12 tool. E03 nạp đúng fact, không lấy tồn từ bộ nhớ.
 
+  [Vòng lặp hội thoại](../../README.md#kiến-trúc-ai) cho model chọn bước sau mỗi kết quả đọc. Chạy `uv run --locked pytest -q tests/agent/test_dialogue.py` để thử quyết định của model giả lập, sửa nháp, bảo vệ ngữ cảnh và giữ phiếu chờ. Dùng `chat --customer C01 --steps` với model thật để xem thứ tự gọi.
+
 - [ ] **A3** · `doing` · Chờ duyệt và khôi phục (F5, F7)
 
   **Thứ tự** · Cần A2, luồng ticket và duyệt của C2, đổi trả và đối soát của C3, bộ kiểm câu trả lời của D2.
