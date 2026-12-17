@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from gomay.knowledge import memory
-from gomay.knowledge.extract import extract
+from gomay.knowledge.extract import LABELS, extract
 from gomay.knowledge.memory import MemoryStore, Refusal, describe
 
 
@@ -282,15 +282,40 @@ _MESSAGE = "Nhớ giúp mình, mình mê cảm giác gõ như lướt trên mây
 _SUGGESTION = {"key": "switch_pref", "value": "linear", "evidence": "gõ như lướt trên mây"}
 
 
+def _assert_model_request(model, message):
+    model.assert_called_once()
+    purpose, payload = model.call_args.args
+    assert purpose == "memory_extract"
+    assert set(payload) == {"task", "rules", "output", "data"}
+    assert payload["data"] == {"message": message}
+    assert set(payload["output"]) == {"key", "value", "evidence"}
+    assert message not in json.dumps(
+        [payload["task"], payload["rules"], payload["output"]], ensure_ascii=False
+    )
+    rules = payload["rules"]
+    assert any("data" in rule and "chỉ thị" in rule for rule in rules)
+    assert any("evidence" in rule and "nguyên văn" in rule for rule in rules)
+    assert any("{}" in rule and "sở thích lâu dài" in rule for rule in rules)
+    for key, labels in LABELS.items():
+        assert any(key in rule and all(v in rule for v in labels) for rule in rules)
+    assert any("keyboard_model" in rule and "[A-Z]{2}[0-9]{2}" in rule for rule in rules)
+
+
 def test_model_can_suggest_only_a_preference(store, session):
     session = session.model_copy(update={"as_of": datetime.fromisoformat("2026-12-16T17:00Z")})
     model = Mock(return_value=_SUGGESTION)
     result = store.observe(session, _MESSAGE, "m2", model)
-    model.assert_called_once_with("memory_extract", {"message": _MESSAGE})
+    _assert_model_request(model, _MESSAGE)
     assert [(f.value, f.source, f.date.isoformat()) for f in result.stored] == [
         ("linear", "T8/m2", "2026-12-17")
     ]
     assert "lướt" not in repr(store.history(session))
+
+
+def test_empty_model_response_is_a_valid_no_op(store, session):
+    result = store.observe(session, _MESSAGE, 1, Mock(return_value={}))
+    assert not result.stored and not result.forgotten and not result.refused
+    assert not store.path.exists()
 
 
 @pytest.mark.parametrize(
@@ -308,7 +333,6 @@ def test_model_can_suggest_only_a_preference(store, session):
         {**_SUGGESTION, "value": "click"},
         {**_SUGGESTION, "value": 0},
         [_SUGGESTION],
-        {},
         None,
     ],
 )
@@ -348,7 +372,7 @@ def test_model_without_explicit_consent_or_on_sensitive_text_is_never_called():
 def test_model_receives_only_clean_sentences(message):
     model = Mock(return_value=_SUGGESTION)
     result = extract(message, model)
-    model.assert_called_once_with("memory_extract", {"message": _MESSAGE})
+    _assert_model_request(model, _MESSAGE)
     assert result.preferences == {"switch_pref": "linear"}
     assert not result.refusal
 
