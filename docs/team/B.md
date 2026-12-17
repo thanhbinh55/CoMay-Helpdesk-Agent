@@ -16,7 +16,7 @@
 
   Hoàn thiện 6 tài liệu và 8 câu chuẩn. Trong `retrieval.py` trả tối đa 3 đoạn đúng SKU, không lập chỉ mục đơn và tồn. Gửi C hàm tìm, D cặp câu và nguồn. E05 trích đúng 7 ngày [doi-tra#1]. Mỗi nhãn mở được đoạn thật.
 
-- [ ] **B3** · `todo` · Kỹ năng hỗ trợ và xếp hạng (F5, F6, F8)
+- [ ] **B3** · `doing` · Kỹ năng hỗ trợ và xếp hạng (F5, F6, F8)
 
   **Thứ tự** · Dùng bộ truy xuất và câu chuẩn của B2. Bàn giao cấu hình `rerank` cho D3.
 
