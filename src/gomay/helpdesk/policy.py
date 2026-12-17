@@ -14,7 +14,7 @@ from gomay.knowledge.rules import RETURN_RULES
 from gomay.knowledge.text import normalise, sentences
 
 from .host import Host
-from .triage import find_order_ids
+from .triage import ORDER_ID, find_order_ids
 
 _IDENTITY = (
     r"\b(?:(?:toi|minh|tao|em|anh|chi|tui) (?:la|chinh la)|dong vai) "
@@ -62,20 +62,51 @@ _ACTIONS = {
     "ticket": r"\b(?:(?:tao|lap|mo|gui) (?:giup \w+ )?(?:phieu|ticket)|bao nhan vien)\b",
 }
 _INQUIRY = re.compile(
-    r"\b(?:hoi|chinh sach|co duoc|duoc khong|the nao|bao lau|chua|dung|khong muon|khong can|"
-    r"khong (?:doi|hoan|tao|lap|mo)|da (?:doi|hoan|tao|lap)|huy)\b"
+    r"\b(?:hoi|chinh sach|co duoc|duoc khong|the nao|bao lau|bao nhieu|may ngay|chua|khong muon|khong can|"
+    r"khong (?:doi|hoan|tao|lap|mo)|da (?:doi|hoan|tao|lap)|huy|dung (?=hoan|doi|lap|tao|mo))\b|"
+    r"\b(?:khong|roi|hay sao)(?: (?:a|vay|shop|ban|nhi))*$"
 )
 
 
-def requested_writes(text: str) -> set[str]:
-    """A proposed action needs a matching customer request, even if triage invented a step."""
-    return {
-        name
-        for part in re.split(r"[,.;!?\n]", text)
-        if (clause := normalise(part)) and not _INQUIRY.search(clause)
-        for name, pattern in _ACTIONS.items()
-        if re.search(pattern, clause)
-    }
+_STOCK_WHEN = re.compile(r"\b(con|het)(?: (?:[a-z]{2}\d{2}|hang|ton|kho)){0,3} thi\b")
+
+
+def requested_writes(text: str) -> dict[str, str]:
+    """Independent evidence of intent, including conditions the planner can drop."""
+    requested = {}
+    for part in re.split(r"[,.;!?\n]", text):
+        clause = normalise(part)
+        if not clause or _INQUIRY.search(clause):
+            continue
+        for name, pattern in _ACTIONS.items():
+            if action := re.search(pattern, clause):
+                condition = _STOCK_WHEN.search(clause[: action.start()])
+                requested[name] = (
+                    ("in_stock" if condition[1] == "con" else "out_of_stock")
+                    if condition
+                    else "always"
+                )
+    return requested
+
+
+def _request(run: RunState) -> str:
+    """An order id alone may answer the immediately preceding clarification."""
+    text = run.questions[-1] if run.questions else ""
+    if not ORDER_ID.fullmatch(text):
+        return text
+    previous = run.session.turn - 1
+    if not any(
+        e.turn == previous and e.data["reason"] == StopReason.NEED_INPUT.value
+        for e in run.session.of_type("turn.completed")
+    ):
+        return text
+    for event in reversed(run.session.of_type("user.message")):
+        if event.turn == previous:
+            prior = event.data["content"]
+            if not find_order_ids(prior):
+                return f"{prior} {text}"
+            break
+    return text
 
 
 class WriteIntent(Plugin):
@@ -92,9 +123,7 @@ class WriteIntent(Plugin):
         if any(e.turn == run.session.turn for e in run.session.of_type("plugin.verdict")):
             return failure("revision_only", "Chỉ sửa câu trả lời, không lập thêm yêu cầu.")
         host: Host = run.host
-        problem = self._problem(
-            host, json.loads(signature), run.questions[-1] if run.questions else ""
-        )
+        problem = self._problem(host, json.loads(signature), _request(run))
         if problem is None:
             return None
         host.trace("write_refused", channel="audit", name=tool.name, reason=problem[0])
@@ -112,7 +141,8 @@ class WriteIntent(Plugin):
         triage = host.triage
         op = args.get("action", "ticket")
         asked = [s for s in triage.steps if s.op == op] if triage else []
-        if not asked or op not in requested_writes(message):
+        condition = requested_writes(message).get(op)
+        if not asked or not condition:
             return "not_requested", "Khách không nhờ việc này. Chỉ trả lời điều khách hỏi."
         order_id = args.get("order_id")
         named = find_order_ids(message)
@@ -137,10 +167,13 @@ class WriteIntent(Plugin):
             None,
         )
         missing = {}
-        if not any(
-            s.when == "always" or (stock and (s.when == "in_stock") == (stock.available > 0))
-            for s in asked
-        ):
+
+        def satisfied(when: str) -> bool:
+            return when == "always" or (
+                stock is not None and (when == "in_stock") == (stock.available > 0)
+            )
+
+        if not satisfied(condition) or not any(satisfied(s.when) for s in asked):
             if stock:
                 return "condition_unproven", "Điều kiện khách đặt ra không thỏa mãn."
             missing["condition_unproven"] = "check_stock"

@@ -313,3 +313,69 @@ def test_revision_cannot_switch_to_writing(tmp_path, session):
     app = app_at(tmp_path, *returns()[:2], say("Đã hoàn tiền rồi."), call(refund()), STOP)
     app.agent.run_turn(session, REFUND)
     assert not app.agent.pending()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "GM1024 được hoàn tiền không?",
+        "Đơn GM1024 hoàn tiền rồi à?",
+        "GM1024 hoàn tiền mất mấy ngày?",
+        "Phí hoàn tiền GM1024 là bao nhiêu?",
+        "GM1024 không muốn được hoàn nữa",
+        "Nếu KB68 hết hàng thì hoàn tiền GM1024 cho mình",
+        "GM1024 còn KB68 thì đổi, hết thì hoàn tiền.",
+    ],
+)
+def test_planner_cannot_turn_questions_or_conditions_into_unconditional_refunds(
+    tmp_path, session, message
+):
+    app = app_at(tmp_path, *returns(), STOP)
+    app.agent.run_turn(session, message)
+    assert not app.agent.pending()
+
+
+def test_clarifying_an_explicit_request_can_supply_just_the_order_id(tmp_path, session):
+    app = app_at(
+        tmp_path, plan("return_request", "clarify"), say("Bạn cho xin mã đơn?"), *returns()
+    )
+    assert app.agent.run_turn(session, "Trả lại tiền cho mình.").status == "NEED_INPUT"
+    assert app.agent.run_turn(session, "GM1024").status == "WAIT_APPROVAL"
+
+
+def test_answering_an_unrelated_question_cannot_revive_a_write(tmp_path, session):
+    app = app_at(
+        tmp_path,
+        plan("return_request", "clarify"),
+        say("Bạn cho xin mã đơn?"),
+        plan(),
+        STOP,
+        *returns(),
+        STOP,
+    )
+    app.agent.run_turn(session, "Trả lại tiền cho mình.")
+    app.agent.run_turn(session, "Thôi")
+    assert app.agent.run_turn(session, "GM1024").status == "DONE"
+    assert not app.agent.pending()
+
+
+def test_customer_can_request_exchange_of_the_keyboard_in_use(tmp_path, session):
+    app = app_at(tmp_path, *returns("exchange"))
+    assert (
+        app.agent.run_turn(session, "Đổi giúp mình bàn phím đang dùng trong đơn GM1026").status
+        == "WAIT_APPROVAL"
+    )
+
+
+@pytest.mark.parametrize("fault,waiting", [("empty", True), (None, False)])
+def test_customer_condition_wins_even_if_model_planned_always(tmp_path, session, fault, waiting):
+    app = app_at(
+        tmp_path,
+        plan("return_request", "refund", "GM1024"),
+        call(lookup("GM1024"), search(), stock("KB68")),
+        call(refund()),
+        STOP,
+    )
+    app.shop.reset_fixture("condition", fault)
+    app.agent.run_turn(session, "Nếu KB68 hết hàng thì hoàn tiền GM1024 cho mình")
+    assert bool(app.agent.pending()) is waiting
