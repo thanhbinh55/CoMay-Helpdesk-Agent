@@ -102,3 +102,19 @@ def test_short_reference_can_cancel_its_own_proposal(tmp_path, session):
     app.graph.run_turn(session, f"Hủy {first.request_id}")
     assert not app.agent.pending()
     assert not app.shop.snapshot()["operations"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "thời hạn đổi trả",
+        "phí đổi hàng",
+        "quy định đổi hàng",
+        "Kết quả hoàn tiền",
+        "xem tình trạng hoàn tiền",
+    ],
+)
+def test_status_and_policy_noun_phrases_are_not_imperatives(message):
+    from gomay.helpdesk.policy import requested_writes
+
+    assert not requested_writes(message)
