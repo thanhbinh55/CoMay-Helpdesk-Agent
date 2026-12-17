@@ -6,11 +6,11 @@
 
 **Sở hữu** [agent/](../../src/gomay/agent/), [__main__.py](../../src/gomay/__main__.py), [contracts/agent.py](../../src/gomay/contracts/agent.py), [tests/agent/](../../tests/agent/), môi trường, lock và công cụ nhóm. A nối các module. B/C/D có thể dùng mẫu v1 trước khi ghép.
 
-- [ ] **A1** · `doing` · Phân loại và gọi model (F1)
+- [ ] **A1** · `review` · Phân loại và gọi model (F1) · #8
 
   Trong `planner.py`, thêm adapter thật và giả, chốt cấu hình với D. Trả Triage, giữ số 0 đầu. E01 sửa được JSON sai. X06 dừng khi sai 3 lần, hỏi lại khi thiếu mã. Không cho model cấp quyền.
 
-- [ ] **A2** · `doing` · Vòng lặp và ngữ cảnh (F2–F3)
+- [ ] **A2** · `review` · Vòng lặp và ngữ cảnh (F2–F3) · #8
 
   **Thứ tự** · Chốt A1 trước. Ghép vòng lặp với bộ nhớ B1, tra cứu B2, gateway đọc C1 và audit D1 khi các phần này có sẵn.
 
@@ -18,7 +18,7 @@
 
   [Vòng lặp hội thoại](../../README.md#kiến-trúc-ai) cho model chọn bước sau mỗi kết quả đọc. Chạy `uv run --locked pytest -q tests/helpdesk/test_integration_a.py` để thử quyết định của model giả lập, sửa nháp, bảo vệ ngữ cảnh và giữ phiếu chờ. Dùng `chat --customer C01 --steps` với model thật để xem thứ tự gọi.
 
-- [ ] **A3** · `doing` · Chờ duyệt và khôi phục (F5, F7)
+- [ ] **A3** · `review` · Chờ duyệt và khôi phục (F5, F7) · #8
 
   **Thứ tự** · Cần A2, luồng ticket và duyệt của C2, đổi trả và đối soát của C3, bộ kiểm câu trả lời của D2.
 
