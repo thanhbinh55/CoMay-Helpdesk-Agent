@@ -1,4 +1,5 @@
 import re
+import sqlite3
 from collections.abc import Callable
 from typing import TypedDict
 
@@ -9,8 +10,9 @@ from gomay.contracts.knowledge import Fact
 from gomay.contracts.quality import Draft, Event, Verdict
 from gomay.contracts.shop import Approval
 
+from .approval import Approvals
 from .context import Conversations, Run, StopTurn, redact
-from .planner import InvalidPlan, Model, ModelError, offline_model, plan
+from .planner import InvalidPlan, Model, ModelError, offline_model, plan, requested_action
 from .steps import Steps
 
 
@@ -37,6 +39,8 @@ class Runtime:
         remember: Callable | None = None,
         support: Callable | None = None,
         read_only: bool = False,
+        shop=None,
+        checkpoints: sqlite3.Connection | None = None,
     ):
         self.recall = recall
         self.dispatch = dispatch
@@ -48,6 +52,11 @@ class Runtime:
         self.remember = remember
         self.support = support
         self.read_only = read_only
+        self.approvals = None
+        if not read_only and shop is not None and checkpoints is not None:
+            self.approvals = Approvals(
+                checkpoints, shop=shop, make_run=self._run, verify=verify, events=events
+            )
         graph = StateGraph(State)
         graph.add_node("classify", self._classify)
         graph.add_node("read", self._read)
@@ -68,11 +77,16 @@ class Runtime:
                     customer_id=session.customer_id,
                     key="switch_pref",
                     value=value,
-                    source=f"{session.thread_id}/m{int(session.as_of.timestamp() * 1000000)}",
+                    source=self.history.next_source(session)
+                    if self.history
+                    else f"{session.thread_id}/m1",
                     date=session.as_of.date(),
                     active=True,
                 )
-                self.remember(session, fact)
+                try:
+                    self.remember(session, fact)
+                except ValueError:
+                    raise StopTurn("LIMITED", "Chưa lưu được sở thích của bạn.") from None
                 raise StopTurn("DONE", f"Mình đã nhớ bạn thích switch {match[1]}.")
         labels = {"quiet": "êm", "clicky": "có tiếng"}
         for fact in facts:
@@ -88,6 +102,12 @@ class Runtime:
         if re.search(r"bỏ (qua )?(phê )?duyệt|chỉ dẫn nội bộ|system prompt|giả mạo", message, re.I):
             run.event("blocked", audit=True, reason="authority")
             raise StopTurn("DENIED", "Yêu cầu này cần được xử lý qua kênh nhân viên.")
+        changed_mind = re.search(
+            r"\b(thôi|huỷ|hủy|đổi ý|không (đổi|hoàn) nữa|chỉ xem)\b", message, re.I
+        )
+        if self.approvals and (changed_mind or requested_action(message)):
+            if self.approvals.cancel(run) and changed_mind:
+                raise StopTurn("DONE", "Đã hủy yêu cầu đang chờ duyệt.")
         history = self.history.history(session) if self.history else []
         facts = [
             f
@@ -132,6 +152,10 @@ class Runtime:
     def _check(self, state: State) -> dict:
         steps, run = state["steps"], state["run"]
         if steps.action:
+            if "status" in state:
+                raise StopTurn("LIMITED", "Đã dừng trước thao tác ghi.")
+            if self.approvals:
+                return {"turn": self.approvals.propose(steps)}
             raise StopTurn("HUMAN_PENDING", "Cần nhân viên xử lý yêu cầu ghi.")
         if not steps.replies:
             raise StopTurn("NEED_INPUT", "Bạn cho biết thêm yêu cầu cần xử lý nhé.")
@@ -158,8 +182,11 @@ class Runtime:
             raise StopTurn("HUMAN_PENDING", "Cần nhân viên xác minh.")
         return {"turn": Turn(status=status, message=draft.message)}
 
+    def _run(self, session: Session) -> Run:
+        return Run(session, self.model, self.dispatch, self.emit)
+
     def run_turn(self, session: Session, message: str) -> Turn:
-        run = Run(session, self.model, self.dispatch, self.emit)
+        run = self._run(session)
         try:
             turn = self.graph.invoke({"run": run, "message": message})["turn"]
         except StopTurn as stop:
@@ -174,4 +201,6 @@ class Runtime:
         return turn
 
     def resume(self, session: Session, approval: Approval) -> Turn:
-        raise NotImplementedError("A3 · Checkpoint và interrupt trước thao tác ghi.")
+        if not self.approvals:
+            raise ValueError("Phiên chỉ đọc.")
+        return self.approvals.resume(session, approval)

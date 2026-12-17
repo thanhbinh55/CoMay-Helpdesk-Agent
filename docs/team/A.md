@@ -16,7 +16,7 @@
 
   Nối `runtime.py` với B1/B2, C1 và D1. Thêm `seed`, `chat`. Đọc GM1025 đúng chủ, KB75 còn 2. E02 chặn lần lặp thứ ba, dừng ở 8 lần gọi model hoặc 12 tool. E03 nạp đúng fact, không lấy tồn từ bộ nhớ.
 
-- [ ] **A3** · `todo` · Chờ duyệt và khôi phục (F5, F7)
+- [ ] **A3** · `doing` · Chờ duyệt và khôi phục (F5, F7)
 
   **Thứ tự** · Cần A2, luồng ticket và duyệt của C2, đổi trả và đối soát của C3, bộ kiểm câu trả lời của D2.
 

@@ -1,22 +1,30 @@
 import argparse
+import hmac
 import os
 import sqlite3
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
+from getpass import getpass
 from pathlib import Path
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
+from dotenv import load_dotenv
+
+from gomay.agent.approval import describe
 from gomay.agent.context import Conversations
 from gomay.agent.planner import DEMO_MESSAGE, model_call, offline_model
 from gomay.agent.runtime import Runtime
+from gomay.agent.sample_shop import PEOPLE, SampleShop
 from gomay.contracts.agent import Session
+from gomay.contracts.shop import Approval
 from gomay.knowledge import memory, support
 from gomay.knowledge.retrieval import Policies
 from gomay.quality import events
 from gomay.quality.events import EventLog
 from gomay.quality.verify import verify
 from gomay.shop.gateway import Gateway
+
+SAMPLE_TIME = datetime.fromisoformat("2026-12-17T09:00:00+07:00")
 
 
 def build_demo(stock: str) -> tuple[Runtime, Gateway, EventLog]:
@@ -36,9 +44,7 @@ def build_demo(stock: str) -> tuple[Runtime, Gateway, EventLog]:
 
 def demo(stock: str):
     agent, _, log = build_demo(stock)
-    session = Session(
-        run_id="demo", thread_id="T8", customer_id="C01", as_of="2026-12-17T09:00:00+07:00"
-    )
+    session = Session(run_id="demo", thread_id="T8", customer_id="C01", as_of=SAMPLE_TIME)
     turn = agent.run_turn(session, DEMO_MESSAGE)
     print("DEMO · Chỉ đọc · Không gọi LLM")
     print(DEMO_MESSAGE)
@@ -48,7 +54,7 @@ def demo(stock: str):
 
 def build_agent(directory: Path, db: sqlite3.Connection, *, offline: bool) -> Runtime:
     history = Conversations(db)
-    # The main branch ships read-only fixtures. Pick up the B1/B3 and D1 providers when present.
+    # Prefer B1/B3 and D1 providers when they are present in the checkout.
     store = (
         memory.MemoryStore(directory / "memory.db") if hasattr(memory, "MemoryStore") else history
     )
@@ -59,11 +65,14 @@ def build_agent(directory: Path, db: sqlite3.Connection, *, offline: bool) -> Ru
     )
     policies = Policies(Path("data/policies"))
     gateway = Gateway(directory / "demo.json", policies.search_policy, log.emit)
+    shop = gateway if hasattr(gateway, "propose") else SampleShop(gateway, db)
     return Runtime(
         recall=store.recall,
         remember=store.remember,
         history=history,
-        dispatch=gateway.dispatch,
+        dispatch=shop.dispatch,
+        shop=shop,
+        checkpoints=db,
         verify=verify,
         emit=log.emit,
         events=log.events,
@@ -76,20 +85,20 @@ def chat(agent: Runtime, args):
     print("Chế độ mẫu" if agent.model is offline_model else "Model " + os.environ["MODEL_ID"])
     while True:
         try:
-            message = args.message or input("Bạn > ")
+            message = args.message if args.message is not None else input("Bạn > ")
         except (EOFError, KeyboardInterrupt):
             return
         if message.strip() in {"/quit", "/exit"}:
             return
         if not message.strip():
-            if args.message:
+            if args.message is not None:
                 return
             continue
         session = Session(
             run_id=uuid4().hex,
             thread_id=args.thread,
             customer_id=args.customer,
-            as_of=datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")),
+            as_of=SAMPLE_TIME,
         )
         turn = agent.run_turn(session, message)
         print(turn.model_dump_json(indent=2))
@@ -97,7 +106,43 @@ def chat(agent: Runtime, args):
             return
 
 
+def staff(agent: Runtime, args):
+    role = PEOPLE[args.actor]
+    token = os.getenv(f"GOMAY_{role.upper()}_TOKEN")
+    if not token or not hmac.compare_digest(
+        token.encode(), getpass("Mật khẩu nhân viên > ").encode()
+    ):
+        raise ValueError("Chưa đặt mật khẩu hoặc xác thực nhân viên thất bại.")
+    queue = agent.approvals
+    if args.action == "list":
+        for key in queue.pending():
+            proposal = queue.proposal(key)
+            if proposal:
+                print(key, describe(proposal))
+        return
+    if not args.request_id:
+        raise ValueError("Cần mã yêu cầu.")
+    proposal = queue.proposal(args.request_id)
+    if not proposal:
+        raise ValueError("Không tìm thấy phiếu.")
+    if args.action == "resume":
+        approval = queue.shop.decision(args.request_id)
+        if not approval or approval.actor_id != args.actor:
+            raise ValueError("Cần đúng nhân viên đã gửi quyết định.")
+    else:
+        approval = Approval(
+            request_id=proposal.request_id,
+            thread_id=proposal.session.thread_id,
+            actor_id=args.actor,
+            role=role,
+            decision=args.action,
+            at=proposal.session.as_of + timedelta(minutes=1),
+        )
+    print(agent.resume(proposal.session, approval).model_dump_json(indent=2))
+
+
 def main() -> None:
+    load_dotenv(".env", interpolate=False)
     parser = argparse.ArgumentParser(description="Gõ Mây · trợ lý cửa hàng giả lập")
     commands = parser.add_subparsers(dest="command", required=True)
     sample = commands.add_parser("demo", help="Chạy tình huống X02 với dữ liệu giả.")
@@ -109,6 +154,15 @@ def main() -> None:
     customer.add_argument("--thread", default="T1")
     customer.add_argument("--message")
     customer.add_argument("--offline", action="store_true")
+    operator = commands.add_parser("staff", help="Xem và duyệt yêu cầu của cửa hàng mẫu.")
+    operator.add_argument(
+        "action",
+        choices=["list", "approve", "reject", "revise", "resume"],
+        default="list",
+        nargs="?",
+    )
+    operator.add_argument("request_id", nargs="?")
+    operator.add_argument("--actor", choices=PEOPLE, required=True)
     args = parser.parse_args()
     if args.command == "demo":
         demo(args.stock)
@@ -122,9 +176,15 @@ def main() -> None:
         return
     if not fixture.exists():
         parser.error("Chạy python -m gomay seed --profile demo trước.")
-    with closing(sqlite3.connect(directory / "sessions.db")) as db:
-        agent = build_agent(directory, db, offline=args.offline or not os.getenv("MODEL_ID"))
-        chat(agent, args)
+    with closing(sqlite3.connect(directory / "sessions.db", check_same_thread=False)) as db:
+        if args.command == "staff":
+            try:
+                staff(build_agent(directory, db, offline=True), args)
+            except ValueError as error:
+                parser.error(str(error))
+        else:
+            agent = build_agent(directory, db, offline=args.offline or not os.getenv("MODEL_ID"))
+            chat(agent, args)
 
 
 if __name__ == "__main__":

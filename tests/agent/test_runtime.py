@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -11,10 +12,8 @@ from gomay.contracts.shop import StockCall
 
 @pytest.fixture
 def agent(tmp_path):
-    from pathlib import Path
-
     (tmp_path / "demo.json").write_bytes(Path("data/shop/demo.json").read_bytes())
-    with closing(sqlite3.connect(tmp_path / "sessions.db")) as db:
+    with closing(sqlite3.connect(tmp_path / "sessions.db", check_same_thread=False)) as db:
         yield build_agent(tmp_path, db, offline=True)
 
 
@@ -47,7 +46,7 @@ def test_e03_preference_is_scoped_and_does_not_supply_stock(agent, session):
     agent.run_turn(session, "Mình thích switch êm, nhớ giúp mình.")
     other_thread = session.model_copy(update={"thread_id": "T9"})
     answer = agent.run_turn(other_thread, "Mình thích switch gì?")
-    assert "êm" in answer.message and "T8/m" in answer.message and "2026-12-17" in answer.message
+    assert "êm" in answer.message and "T8/m1" in answer.message and "2026-12-17" in answer.message
     other_customer = session.model_copy(update={"customer_id": "C02"})
     assert "êm" not in agent.run_turn(other_customer, "Mình thích switch gì?").message
     assert "còn 2" in agent.run_turn(other_thread, "KB75 còn hàng không?").message

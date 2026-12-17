@@ -117,6 +117,13 @@ class Conversations:
             for role, content in (("user", question), ("assistant", answer))
         ]
 
+    def next_source(self, session: Session) -> str:
+        count = self.db.execute(
+            "SELECT count(*) FROM turns WHERE customer=? AND thread=?",
+            (session.customer_id, session.thread_id),
+        ).fetchone()[0]
+        return f"{session.thread_id}/m{count * 2 + 1}"
+
     def append(self, session: Session, message: str, turn: Turn):
         with self.db:
             self.db.execute(
