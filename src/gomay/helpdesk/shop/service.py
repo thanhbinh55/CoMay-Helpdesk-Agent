@@ -217,7 +217,17 @@ class ShopService:
             plan = business.proposal(db, request_id)
             if plan is None:
                 return
-            if business.operation(db, plan.session, request_id):
-                raise business.Refused("STALE_APPROVAL")
-            db.execute("UPDATE proposals SET cancelled=1 WHERE request_id=?", (request_id,))
+            committed = business.operation(db, plan.session, request_id)
+            if not committed:
+                db.execute("UPDATE proposals SET cancelled=1 WHERE request_id=?", (request_id,))
+        if committed:
+            self.emit(
+                event(
+                    plan.session,
+                    "blocked",
+                    {"reason": "already_committed", "target": "cancel"},
+                    request_id=request_id,
+                )
+            )
+            raise business.Refused("STALE_APPROVAL")
         self.emit(event(plan.session, "cancel", {"name": plan.write.name}, request_id=request_id))

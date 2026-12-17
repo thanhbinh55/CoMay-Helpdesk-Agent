@@ -298,3 +298,28 @@ def test_refund_excludes_exchange(shop, session, exchange, refund, decide):
     assert shop.dispatch(session, same, second, decide(second)).error == "STALE_APPROVAL"
     assert shop.propose(session, same, []).error == "FORBIDDEN"
     assert len(shop.snapshot()["operations"]) == 1
+
+
+def test_failed_receipt_rolls_back_order_and_inventory(shop, session, exchange, decide, events):
+    plan = shop.propose(session, exchange, [])
+    approval = decide(plan)
+    shop.record_decision(session, approval)
+    before = shop.snapshot()
+    with shop.store.transaction(write=True) as db:
+        db.execute("""CREATE TRIGGER stop_receipt BEFORE INSERT ON operations
+                      BEGIN SELECT RAISE(ABORT, 'stop'); END""")
+    assert shop.dispatch(session, exchange, plan, approval).error == "UNAVAILABLE"
+    assert shop.snapshot() == before
+    assert [e.details["error"] for e in events if e.event == "tool"] == ["UNAVAILABLE"]
+
+
+def test_committed_operation_cannot_be_cancelled(shop, session, refund, decide, events):
+    plan = shop.propose(session, refund, [])
+    approval = decide(plan)
+    shop.record_decision(session, approval)
+    receipt = shop.dispatch(session, refund, plan, approval).data
+    with pytest.raises(ValueError):
+        shop.cancel(plan.request_id)
+    assert events[-1].event == "blocked" and events[-1].request_id == plan.request_id
+    assert shop.dispatch(session, refund, plan, approval).data == receipt
+    assert len(shop.snapshot()["operations"]) == 1
