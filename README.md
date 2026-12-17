@@ -43,6 +43,8 @@ uv run --locked python -m gomay staff list --actor M01
 uv run --locked python -m gomay --as-of 2026-12-17T09:00 staff approve R24 --actor M01
 ```
 
+Xem [hướng dẫn theo dõi hội thoại và bàn giao ca](docs/harness/operations.md) để tra nguồn, chuyển ca, đối soát biên nhận và kiểm tra kế hoạch eval.
+
 ## Một câu hỏi, hai ý định
 
 > “Đơn GM1024 bị lỗi phím cách. Còn KB68 thì đổi giúp mình. Nếu hết, mình có được hoàn tiền không?”
