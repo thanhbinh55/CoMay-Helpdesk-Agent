@@ -73,9 +73,13 @@ STEP_PHRASES = {
 # These faults depend on how many keys fail, so staff need the answer even without a guide.
 _KEY_FAULTS = frozenset({"double_type", "dead_key"})
 
-_DONE = re.compile(r"\b(?:da|roi|xong|thu|vua|moi)\b")
+_DONE = re.compile(r"\b(?:da|roi|xong|thu|vua|moi (?=doi|thay|cam|gan|ve sinh))\b")
 _NOT_DONE = re.compile(
-    r"\b(?:de (?:minh|em|toi|tui|anh)|chua|khong biet|se|dinh|muon|co can|co nen|phai khong|neu)\b"
+    r"\b(?:de (?:minh|em|toi|tui|anh)|chua(?! het)|khong biet|se|dinh|muon|co can|co nen|phai khong|neu)\b"
+)
+_QUESTION = re.compile(
+    r"\b(?:neu|lieu|co phai|co nen|co can|gia su|khong biet da)\b|"
+    r"\b(?:khong|chua|hay sao|duoc khong)(?: a| vay| nhi)?$"
 )
 _CANNOT = re.compile(
     r"\b(?:khong co (?:cap|day|cong|switch|do)|khong biet (?:cach )?(?:thao|lam|doi|thay)|"
@@ -83,12 +87,14 @@ _CANNOT = re.compile(
 )
 _STILL = re.compile(
     r"\b(?:van (?:bi|con|loi|the|vay|nhu cu|khong|chua|go|ra|y)|van y nguyen|"
-    r"khong (?:het|an thua|do|khoi)|chua het|chua duoc|con loi|loi con|con bi|nhu cu|y nguyen|bi lai|"
+    r"(?:khong|chua|chang) (?:het|an thua|do|khoi|on|nhan|duoc|hoat dong|binh thuong)|"
+    r"het (?:bi |loi )?dau|"
+    r"(?<!khong )con (?:loi|bi)|loi con|nhu cu|y nguyen|bi lai|"
     r"lai (?:bi|loi|hong)|tai phat)\b|^(?:van |thi )?(?:con|chua|co|van)(?: (?:a|em|anh|shop|ban|nha|nhe))*$"
 )
 _FIXED = re.compile(
     r"\b(?:het (?:loi|bi|roi|dup|han)|(?:duoc|on|ngon|binh thuong|khoi|tot|nhan) (?:roi|lai|lai roi)|"
-    r"hoat dong (?:lai|binh thuong|tot)|da (?:het|khoi|on|nhan)|khong con(?: bi| loi)?|chay ngon)\b|"
+    r"hoat dong (?:lai|binh thuong|tot)|da (?:khoi|on)|khong con (?:bi|loi)|chay ngon)\b|"
     r"^(?:da )?het(?: (?:a|em|anh|shop|ban|nha|nhe))*$"
 )
 
@@ -142,6 +148,20 @@ def _closed(tried: list[str]) -> set[str]:
     return {t.removeprefix("skipped:").removeprefix("offered:") for t in tried}
 
 
+def _statements(message: str) -> str:
+    """Keep reports before a separate question, never infer outcomes from that question."""
+    reports = []
+    for clause in re.split(r"[,.;!\n]+|(?<=\?)", message):
+        clause = re.sub(
+            r"\b(?:phải làm sao|xử lý thế nào|làm gì bây giờ)\s*\?$", "", clause, flags=re.I
+        )
+        text = normalise(clause)
+        if "?" in clause or (text != "chua" and _QUESTION.search(text)):
+            continue
+        reports.append(clause)
+    return ", ".join(reports)
+
+
 def _steps_done(message: str) -> list[str]:
     """Steps the customer says they finished. A question or a plan does not count."""
     found = []
@@ -158,11 +178,15 @@ def _steps_done(message: str) -> list[str]:
 
 def note(message: str, tried: list[str]) -> list[str]:
     """Update the case from one customer message. Unrelated messages change nothing."""
+    message = _statements(message)
     text = normalise(message)
     tried = list(tried)
     symptom = next(iter(find_concepts(message, SYMPTOMS)), None)
     offered = _value(tried, "offered")
     still = bool(_STILL.search(text))
+    fixed = bool(_FIXED.search(text)) and not still
+    if fixed and "khong con bi" in text:
+        symptom = None
     if "fixed" in tried and (still or symptom):
         tried.remove("fixed")  # The fault came back.
 
@@ -175,13 +199,13 @@ def note(message: str, tried: list[str]) -> list[str]:
     done = _steps_done(message)
     if offered:
         # "Chưa" answers "bạn đã làm chưa?", but after "lỗi còn hay hết?" it means "not gone yet".
-        not_done = text.split()[:1] == ["chua"] and "asked:result" in tried
+        not_done = text == "chua" and "asked:result" in tried
         if _CANNOT.search(text) or not_done:
             tried = [*_settle(tried), f"skipped:{offered}"]
-        elif still or scope or done or (_FIXED.search(text) and not still):
+        elif still or scope or done or fixed:
             tried = [*_settle(tried), offered]
     tried += [s for s in done if s not in tried]
-    if _FIXED.search(text) and not still and _value(tried, "symptom") and not symptom:
+    if fixed and _value(tried, "symptom") and not symptom:
         tried.append("fixed")
     return list(dict.fromkeys(tried))
 
@@ -200,7 +224,8 @@ def note_with_model(
 ) -> list[str]:
     """Rules first. The model reads only what the rules could not, and may only pick known codes."""
     updated = note(message, tried)
-    if updated != tried:
+    message = _statements(message)
+    if updated != tried or not message.strip() or _NOT_DONE.search(normalise(message)):
         return updated
     payload = {
         "task": "Đọc tin nhắn của khách đang được hỗ trợ sửa bàn phím và điền các trường.",
@@ -229,12 +254,13 @@ def note_with_model(
         result = _replace(result, "symptom", read.symptom)
     if read.scope:
         result = _replace(result, "scope", read.scope)
+    # Closing a case requires an explicit customer confirmation recognised by note().
+    if read.outcome == "fixed":
+        return updated
     if offered and read.outcome:
         closed = f"skipped:{offered}" if read.outcome == "cannot" else offered
         result = [*_settle(result), closed]
     result += read.done_steps
-    if read.outcome == "fixed" and _value(result, "symptom"):
-        result.append("fixed")
     return list(dict.fromkeys(result))
 
 

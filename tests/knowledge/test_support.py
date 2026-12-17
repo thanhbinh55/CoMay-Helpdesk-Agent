@@ -231,3 +231,100 @@ def test_skill_table_matches_the_documents():
     assert listed == tagged
     assert {step for _, step, _, _ in tagged} == set(STEP_LABELS)
     assert {symptom for _, _, symptom, _ in tagged} == set(SYMPTOM_LABELS)
+
+
+CABLE = ["symptom:no_connect", "offered:swap_cable"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "đã hết chưa?",
+        "co phai doi cap khong",
+        "đổi cáp có hết không",
+        "đổi cáp thử được không?",
+        "thử đổi cáp xem sao?",
+        "mình sẽ thử đổi cáp",
+        "đổi cáp rồi có hết lỗi không",
+        "đổi cáp thì hết lỗi à?",
+        "nếu đổi cáp mà hết lỗi thì sao",
+        "liệu đã hết chưa",
+        "có phải một phím không?",
+        "đã nhận được hàng rồi",
+        "đã hết hàng rồi",
+        "không còn cáp dự phòng",
+        "không biết đã hết lỗi chưa",
+    ],
+)
+def test_unsupported_outcome_cannot_advance_the_case(message):
+    assert note(message, CABLE) == CABLE
+
+
+@pytest.mark.parametrize(
+    "message", ["chưa hết", "hết bị đâu", "không hết", "chưa hết lỗi", "vẫn chưa hết"]
+)
+@pytest.mark.parametrize("asked", [[], ["asked:result"]])
+def test_negative_result_is_not_a_skipped_or_fixed_step(message, asked):
+    assert note(message, [*CABLE, *asked]) == ["symptom:no_connect", "swap_cable"]
+
+
+@pytest.mark.parametrize(
+    "message", ["không còn bị nữa", "không còn lỗi", "đã hết lỗi rồi", "không còn bị gõ đúp nữa"]
+)
+def test_clear_resolution_can_negate_the_fault(message):
+    tried = ["symptom:double_type", "scope:one", "offered:clean_switch"]
+    assert "fixed" in note(message, tried)
+
+
+@pytest.mark.parametrize(
+    "message", ["đổi cáp xong chưa?", "thử đổi cáp không", "chưa đổi cáp", "mình mua cáp mới"]
+)
+def test_questions_and_plans_do_not_report_steps(message):
+    assert "swap_cable" not in note(message, [])
+
+
+def test_done_step_survives_a_later_question_or_negation():
+    assert "swap_cable" in note("Đã đổi cáp vẫn chưa hết", [])
+    assert "swap_cable" in note("Đổi cáp rồi. Thử đổi cổng được không?", [])
+    assert "change_port" not in note("Đổi cáp rồi. Thử đổi cổng được không?", [])
+
+
+@pytest.mark.parametrize(
+    "message", ["đã hết chưa?", "đổi cáp có hết không", "nếu hết lỗi thì sao", "ok"]
+)
+def test_model_cannot_close_an_unconfirmed_case(message):
+    reading = {"symptom": None, "scope": None, "done_steps": [], "outcome": "fixed"}
+    assert note_with_model(message, CABLE, lambda *_: reading) == CABLE
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "không được rồi",
+        "chưa ổn rồi",
+        "không hoạt động bình thường",
+        "không nhận lại",
+        "vẫn chưa nhận",
+        "chẳng hết lỗi",
+        "đã hết lỗi đâu",
+    ],
+)
+def test_negation_governs_the_repair_result(message):
+    assert "fixed" not in note(message, CABLE)
+
+
+@pytest.mark.parametrize(
+    "message", ["KB75 gõ đúp phải làm sao?", "Gõ đúp phím cách thì xử lý thế nào?"]
+)
+def test_asking_for_help_still_reports_the_fault(message):
+    assert "symptom:double_type" in note(message, [])
+
+
+def test_hypothetical_cannot_close_the_case_across_a_comma():
+    assert note("Nếu đổi cáp, hết lỗi thì sao?", CABLE) == CABLE
+    assert note("Nếu hết lỗi rồi, có phải đổi cáp nữa không?", CABLE) == CABLE
+
+
+def test_explicitly_unfinished_step_cannot_be_invented_by_the_model():
+    reading = {"symptom": None, "scope": None, "done_steps": ["swap_cable"], "outcome": "still"}
+    assert note_with_model("mình chưa đổi cáp", CABLE, lambda *_: reading) == CABLE
