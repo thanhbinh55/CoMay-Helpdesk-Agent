@@ -57,6 +57,8 @@ class Host:
     recovering: bool = False
     evidence: list[ToolResult] = field(default_factory=list)
     receipts: list[Receipt] = field(default_factory=list)
+    pending_ids: set[str] = field(default_factory=set)
+    memory_dates: set[dt.date] = field(default_factory=set)
     write_unknown: str | None = None  # A request of this turn whose outcome nobody could confirm.
     frozen: str | None = None  # The same, left open by an earlier turn. Staff must settle it first.
     support: SupportDecision | None = None

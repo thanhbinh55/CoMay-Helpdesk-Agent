@@ -87,6 +87,7 @@ def return_check(order: Order, at: dt.datetime) -> dict:
     return {
         "within_window": in_window,
         "window_ends": open_until.isoformat() if open_until else None,
+        "days_left": max(0, (open_until - at).days) if open_until else None,
         "defect_confirmed": order.defect_confirmed,
         "eligible": order.status == "delivered" and in_window and order.defect_confirmed,
     }

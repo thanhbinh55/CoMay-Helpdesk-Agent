@@ -32,6 +32,7 @@ class MemoryPlugin(Plugin):
                 *(f"Đã quên: {key}" for key in change.forgotten),
             ]
         facts = self.store.recall(host.session, text)
+        host.memory_dates.update(f.date for f in facts)
         if facts or run.session.turn == 1:
             host.trace("memory_read", customer_id=host.session.customer_id, count=len(facts))
         if facts:

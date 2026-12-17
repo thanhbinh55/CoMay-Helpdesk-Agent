@@ -106,6 +106,7 @@ class Cancellation(Plugin):
         for pending in waiting:
             request_id = pending.request.request_id
             host.shop.cancel(request_id)
+            host.pending_ids.discard(request_id)
             self.cancel(run.session, request_id, host.session.customer_id)
             host.trace("proposal_cancelled", request_id=request_id)
         run.context["cancelled_requests"] = [p.request.summary for p in waiting]
@@ -255,6 +256,7 @@ class HelpdeskAgent:
             if outcome is Outcome.CANCELLED:
                 self.shop.cancel(approval.request_id)
             host = self._host(session, thread)
+            host.pending_ids.discard(approval.request_id)
             host.recovering = any(
                 e.data["request_id"] == approval.request_id
                 for e in thread.of_type("approval.decided")
@@ -324,6 +326,7 @@ class HelpdeskAgent:
 
     def _host(self, session: Session, thread: Thread) -> Host:
         host = Host(session=session, shop=self.shop, emit=self.events.emit)
+        host.pending_ids = {p.request.request_id for p in pending_approvals(thread)}
         host.frozen = self.desk.unsettled_request(session.customer_id)
         for event in thread.of_type("tool.result"):
             for passage in event.data["payload"].get("passages", []):
