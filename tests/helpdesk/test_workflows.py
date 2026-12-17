@@ -28,17 +28,34 @@ def test_X04_mcp_disconnect_cannot_read_directly(tmp_path, session):
     order = [plan("order_status", "read_order", "GM1025"), call(lookup("GM1025"))]
     app = app_at(tmp_path, *order, say(ORDER), *order, say("Mình chưa tra được."), use_mcp=True)
     try:
-        assert app.agent.run_turn(session, "Xem đơn GM1025").message == ORDER
+        assert app.graph.run_turn(session, "Xem đơn GM1025").message == ORDER
         trace = next(e for e in app.agent.events.events if e.event == "mcp")
         audit = next(e for e in app.agent.events.events if e.event == "tool")
         assert trace.call_id == trace.details["server_call_id"] == audit.call_id
         app.shop.close()
-        turn = app.agent.run_turn(session, "Tra lại đơn GM1025")
+        turn = app.graph.run_turn(session, "Tra lại đơn GM1025")
         assert "vận chuyển" not in turn.message
         assert results(app, session)[-1]["error"] == "UNAVAILABLE"
         assert sum(e.event == "mcp" for e in app.agent.events.events) == 1
     finally:
         app.close()
+
+
+def test_mcp_disconnect_preserves_a_waiting_approval(tmp_path, session):
+    app = app_at(tmp_path, *returns(), use_mcp=True)
+    try:
+        waiting = app.graph.run_turn(session, REFUND)
+        assert waiting.status == "WAIT_APPROVAL"
+        app.shop.close()
+        assert app.graph.run_turn(session, "Hủy phiếu giúp mình").status == "LIMITED"
+    finally:
+        app.close()
+    fresh = app_at(tmp_path, use_mcp=True)
+    try:
+        assert [p.request_id for p in fresh.agent.pending()] == [waiting.request_id]
+        assert not fresh.shop.snapshot()["operations"]
+    finally:
+        fresh.close()
 
 
 def test_X05_rejected_twice_then_staff_takeover(tmp_path, session):

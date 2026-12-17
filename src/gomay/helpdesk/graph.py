@@ -15,6 +15,7 @@ from langgraph.types import Command, interrupt
 from gomay.contracts.agent import Session, Turn
 from gomay.contracts.shop import Approval, Proposal
 from gomay.harness.abort import AbortSignal
+from gomay.harness.loop import pending_approvals
 
 from .agent import HelpdeskAgent, thread_key
 from .locking import exclusive
@@ -62,14 +63,24 @@ class HelpdeskGraph:
         self, session: Session, message: str, *, signal: AbortSignal | None = None
     ) -> Turn:
         with self._lock(session):
-            before = self._pending(session)
+            try:
+                before = self._pending(session)
+            except ConnectionError:
+                return Turn(
+                    status="LIMITED",
+                    message="Mình chưa kết nối được với cửa hàng để kiểm tra phiếu đang chờ. Bạn thử lại sau nhé.",
+                )
             turn = self.agent.run_turn(session, message, signal=signal)
-            after = self._pending(session)
-            for rid in before.keys() - after.keys():
-                if not self.agent.shop.proposal(rid):
-                    self.checkpoints.delete_thread(
-                        self._config(session, rid)["configurable"]["thread_id"]
-                    )
+            try:
+                after = self._pending(session)
+                for rid in before.keys() - after.keys():
+                    if not self.agent.shop.proposal(rid):
+                        self.checkpoints.delete_thread(
+                            self._config(session, rid)["configurable"]["thread_id"]
+                        )
+            except ConnectionError:
+                # The turn is already logged. Reconcile from the shop on the next connection.
+                return turn
             for rid, proposal in after.items():
                 config = self._config(session, rid)
                 if not self.graph.get_state(config).values:
@@ -81,6 +92,10 @@ class HelpdeskGraph:
             return turn
 
     def _pending(self, session: Session) -> dict[str, Proposal]:
+        # A read-only turn must reach dispatch even if the MCP control channel is down.
+        # Never consult the local shop as a fallback for a disconnected MCP session.
+        if not pending_approvals(self.agent.open_thread(session)):
+            return {}
         return {
             p.request_id: p
             for p in self.agent.pending()
