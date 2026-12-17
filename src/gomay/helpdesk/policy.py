@@ -166,6 +166,12 @@ class WriteIntent(Plugin):
             return "not_requested", "Khách không nhờ việc này. Chỉ trả lời điều khách hỏi."
         order_id = args.get("order_id")
         named = find_order_ids(message)
+        if len(named) > 1:
+            return (
+                "ambiguous_order",
+                "Khách nhắc nhiều mã đơn. Hỏi lại mã cần xử lý trước khi lập phiếu.",
+            )
+
         if order_id != triage.order_id or (named and order_id not in named):
             return "wrong_order", "Chỉ lập yêu cầu cho đúng mã đơn khách đã nhờ."
 

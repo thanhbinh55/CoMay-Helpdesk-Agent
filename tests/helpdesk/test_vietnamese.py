@@ -65,3 +65,14 @@ def test_cancellation_for_another_order_cannot_remove_current_request(tmp_path, 
     request = app.graph.run_turn(session, REFUND)
     app.graph.run_turn(session, "Hủy yêu cầu của GM1026")
     assert [p.request_id for p in app.agent.pending()] == [request.request_id]
+
+
+def test_model_must_not_select_one_of_multiple_orders_for_refund(tmp_path, session):
+    from gomay.models.scripted import say
+
+    from .scripts import returns
+
+    app = app_at(tmp_path, *returns(), say("Bạn chọn đơn nào?"))
+    app.graph.run_turn(session, "Hoàn tiền GM1024 hoặc GM1026 giúp tôi")
+    assert not app.agent.pending()
+    assert any(e.details.get("reason") == "ambiguous_order" for e in app.agent.events.events)
