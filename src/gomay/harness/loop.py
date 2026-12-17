@@ -440,8 +440,17 @@ class AgentLoop:
             return Retry("Câu trả lời vừa rồi bị lỗi ký tự. Viết lại toàn bộ câu trả lời.")
         if not reply.text:
             return Retry("Bạn chưa trả lời gì. Gọi công cụ hoặc trả lời khách theo kết quả ở trên.")
-        verdict = _first(plugin.on_final(run, reply.text) for plugin in self.plugins)
-        return verdict or Stop(StopReason.COMPLETED, "answered", answer=reply.text)
+        # A closing budget call still has to pass every answer check.
+        verdicts = [v for plugin in self.plugins if (v := plugin.on_final(run, reply.text))]
+        for verdict in verdicts:
+            if isinstance(verdict, Stop) and verdict.answer is None:
+                return verdict
+        retry = _first(v for v in verdicts if isinstance(v, Retry))
+        if retry:
+            return retry
+        return (
+            verdicts[0] if verdicts else Stop(StopReason.COMPLETED, "answered", answer=reply.text)
+        )
 
     def _finish(self, run: RunState, stop: Stop) -> RunResult:
         run.session.close_open_calls()
