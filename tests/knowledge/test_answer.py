@@ -152,3 +152,118 @@ def test_offline_answers_stay_on_topic(policies):
         refs = {ref for claim in draft.claims for ref in claim.refs}
         assert (draft.message == NOT_FOUND) == (not row["expected"]), row["query"]
         assert not row["expected"] or refs & set(row["expected"]), row["query"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Phím không nhận tín hiệu",
+        "KB68 không được hoàn tiền",
+        "KB68 phím không nhận. Đơn GM1024",
+        "KB68 phím không nhận\rđổi hàng",
+        "KB68 phím không nhận. Đổi trong 30 ngày.",
+        "KB68 phím không nhận\n",
+        "KB68 phím không nhận hay chưa nhận",
+    ],
+)
+def test_rewrite_does_not_lose_scope_or_add_facts(query):
+    question = "KB68 phím không nhận"
+    assert rewrite(question, None, (), lambda *_: {"query": query}) == question
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["KB68 không được đổi hàng", "KB68 chưa được bảo hành", "Bàn phím 3 chân lắp vừa không?"],
+)
+def test_rule_rewrite_is_subject_to_the_same_checks(question):
+    query = rewrite(question, None, ())
+    if query:
+        assert "SW01" not in query
+        for word in ("không", "chưa"):
+            if word in question:
+                assert word in query
+
+
+def test_no_evidence_for_a_deadline_without_a_duration(policies):
+    question = "Đổi hàng trong bao lâu?"
+    result = assess(question, passages(policies, "doi-tra#2"))
+    assert not result.enough and "duration" in result.missing
+    assert not assess(question, passages(policies, "doi-tra#2", "bao-hanh#1")).enough
+    assert not assess("Kể chuyện vui đi", passages(policies, "bao-hanh#1")).enough
+
+
+def test_second_pass_preserves_each_topic_even_when_all_three_hits_close_the_same_gap(policies):
+    batches = iter(
+        [
+            passages(policies, "van-chuyen#2", "doi-tra#1"),
+            passages(policies, "bao-hanh#1", "bao-hanh#2", "bao-hanh#3"),
+        ]
+    )
+    result = research(lambda *_: next(batches), "Đổi hàng và bảo hành thế nào?", None)
+    assert len(result.passages) <= 3 and result.assessment.enough
+    assert "doi-tra#1" in {p.chunk_id for p in result.passages}
+
+
+def test_second_search_cannot_overwrite_a_source_with_another_version(policies):
+    first, second = passages(policies, "doi-tra#1", "bao-hanh#1")
+    conflict = first.model_copy(update={"version": "v2", "content": "Đổi hàng trong 30 ngày."})
+    batches = iter([[first], [conflict, second]])
+    result = research(lambda *_: next(batches), "Đổi hàng và bảo hành thế nào?", None)
+    assert conflict not in result.passages
+    assert len({p.chunk_id for p in result.passages}) == len(result.passages)
+
+
+@pytest.mark.parametrize("with_model", [True, False])
+def test_x03_foreign_results_never_count_as_evidence(policies, with_model):
+    calls = []
+
+    def search(query, sku):
+        calls.append((query, sku))
+        return passages(policies, "faq#1", "faq#2")
+
+    def model(purpose, payload):
+        assert purpose == "rewrite_query"
+        return {"query": "KB68 gõ lặp"}
+
+    draft, result = answer(search, "KB68 gõ đúp", "KB68", model if with_model else None)
+    assert len(calls) == 2 and all(sku == "KB68" for _, sku in calls)
+    assert not result.assessment.enough and not result.passages and not draft.claims
+
+
+def test_model_uses_both_searches_but_never_a_third(policies):
+    batches = iter([passages(policies, "doi-tra#1"), passages(policies, "bao-hanh#1")])
+    calls = []
+
+    def model(purpose, payload):
+        if purpose == "rewrite_query":
+            return {"query": "Đổi trả và bảo hành bàn phím"}
+        ids = [p["id"] for p in payload["data"]["passages"]]
+        calls.append(ids)
+        if len(ids) == 1:
+            return {"supported": False, "sentences": []}
+        return says(*[(policies.open(ref).passage.content, ref) for ref in ids])(purpose, payload)
+
+    draft, result = answer(lambda *_: next(batches), "Đổi hàng và bảo hành thế nào?", None, model)
+    assert set(calls[-1]) == {"doi-tra#1", "bao-hanh#1"}
+    assert len(result.queries) == 2 and result.assessment.enough and len(draft.claims) == 2
+
+
+def test_retry_can_surface_evidence_for_an_unrecognised_question(policies):
+    batches = iter(
+        [
+            passages(policies, "doi-tra#2", "doi-tra#3", "doi-tra#4"),
+            passages(policies, "bao-hanh#2"),
+        ]
+    )
+    found = research(
+        lambda *_: next(batches),
+        "Trà sữa ngấm hết vô trong",
+        None,
+        lambda *_: {"query": "vào nước"},
+    )
+    assert found.rewritten and "bao-hanh#2" in {p.chunk_id for p in found.passages}
+
+
+def test_rewrite_cannot_turn_a_prohibition_into_a_request():
+    original = "Đừng đổi hàng"
+    assert rewrite(original, None, (), lambda *_: {"query": "Đổi hàng cho tôi"}) is None

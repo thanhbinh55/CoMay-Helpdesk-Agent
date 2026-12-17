@@ -22,7 +22,8 @@ from .research import (
     Search,
     covers,
     research,
-    rewrite,
+    retry,
+    search_once,
     topics,
 )
 from .retrieval import default_policies
@@ -93,16 +94,16 @@ def answer(
     if model_call is None:
         found = research(search, question, sku)
         return quote_answer(question, found.passages), found
-    passages = search(question, sku)
-    draft = write_answer(question, passages, model_call)
-    if draft.claims:
-        return draft, Research(passages, [question], Assessment(True, ()))
-    query = rewrite(question, sku, (), model_call)
-    if not query or normalise(query) == normalise(question):
-        return draft, Research(passages, [question], Assessment(False, ()))
-    passages = search(query, sku)
-    draft = write_answer(question, passages, model_call)
-    return draft, Research(passages, [question, query], Assessment(bool(draft.claims), ()))
+    found = search_once(search, question, sku)
+    draft = write_answer(question, found.passages, model_call)
+    if not draft.claims or found.assessment.missing:
+        found = retry(search, found, sku, model_call)
+        if found.rewritten:
+            draft = write_answer(question, found.passages, model_call)
+    missing = found.assessment.missing
+    return draft, Research(
+        found.passages, found.queries, Assessment(bool(draft.claims) and not missing, missing)
+    )
 
 
 def write_answer(question: str, passages: list[Passage], model_call: ModelCall) -> Draft:

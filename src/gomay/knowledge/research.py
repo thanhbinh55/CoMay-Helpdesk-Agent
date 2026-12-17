@@ -16,9 +16,9 @@ from gomay.contracts.base import Contract, Text
 from gomay.contracts.knowledge import Passage
 
 from .concepts import SYMPTOMS, find_concepts
-from .retrieval import default_policies
-from .safety import find_instruction, find_private
-from .text import find_skus, fold, normalise
+from .retrieval import TOP_K, default_policies, in_scope
+from .safety import find_instruction, find_private, has_live_data
+from .text import find_skus, fold, normalise, words
 
 Search = Callable[[str, str | None], list[Passage]]
 ModelCall = Callable[[str, dict], dict]
@@ -41,14 +41,13 @@ TERMS = {
     "address": "đổi địa chỉ nhận hàng",
     "port": "kết nối có dây cổng USB-C",
     "switch_swap": "thay switch hot-swap",
-    "switch_fit": "switch SW01 5 chân lắp vừa",
+    "switch_fit": "switch lắp vừa",
     "double_type": "gõ một lần ra hai ký tự",
     "dead_key": "phím không nhận",
     "no_connect": "máy tính không nhận bàn phím",
 }
 # Concepts that only shape the answer. Missing one of them does not make a passage off-topic.
 SHAPE = frozenset({"duration", "amount"})
-_NEGATION = re.compile(r"\b(?:khong|chua|dung|chang)\b")
 
 
 @dataclass(frozen=True)
@@ -81,14 +80,30 @@ def topics(question: str) -> list[str]:
 
 def covers(passage: Passage) -> set[str]:
     chunk = default_policies().by_id.get(passage.chunk_id)
-    return set(chunk.concepts) if chunk else set(find_concepts(passage.content))
+    if chunk and chunk.passage == passage:
+        if "symptom" in chunk.tags:
+            return {chunk.tags["symptom"]}
+        return set(chunk.concepts)
+    return set(find_concepts(passage.content))
+
+
+def relevant(question: str, passage: Passage) -> set[str]:
+    """A number is evidence only for the topic it qualifies."""
+    asked = set(topics(question))
+    offered = covers(passage)
+    shared = asked & offered
+    if shared:
+        shared.update(SHAPE.intersection(find_concepts(question), offered))
+    return shared
 
 
 def assess(question: str, passages: list[Passage]) -> Assessment:
     """Compare every topic in the question with the passages. No passage means no evidence."""
-    covered = {c for p in passages for c in covers(p)}
-    missing = tuple(c for c in topics(question) if c not in covered)
-    return Assessment(bool(passages) and not missing, missing)
+    asked = topics(question)
+    required = asked + [c for c in find_concepts(question) if c in SHAPE]
+    covered = {c for p in passages for c in relevant(question, p)}
+    missing = tuple(c for c in required if c not in covered)
+    return Assessment(bool(asked) and not missing, missing)
 
 
 def rewrite(
@@ -112,35 +127,72 @@ def rewrite(
                 return " ".join(query.split())
         except (ValidationError, RuntimeError):
             pass
-    terms = [TERMS[c] for c in missing or topics(question)]
+    terms = [TERMS[c] for c in dict.fromkeys([*topics(question), *missing])]
     if not terms:
         return None
-    return " ".join([*find_skus(question), *terms])
+    query = " ".join([*find_skus(question), *terms])
+    return query if _safe_rewrite(question, sku, query) else None
+
+
+def _negations(text: str) -> list[str]:
+    return [
+        fold(word)
+        for word in words(text)
+        if fold(word) in {"khong", "chua", "chang"} or word in {"đừng", "dung"}
+    ]
 
 
 def _safe_rewrite(question: str, sku: str | None, query: str) -> bool:
-    same_skus = set(find_skus(query)) <= {*find_skus(question), *([sku] if sku else [])}
-    # Dropping "không" would search for the opposite of what the customer asked.
-    keeps_negation = not _NEGATION.search(fold(question)) or bool(_NEGATION.search(fold(query)))
-    one_line = "\n" not in query.strip()
-    clean = not find_instruction(query) and not find_private(query)
-    return same_skus and keeps_negation and one_line and clean
+    original = set(find_skus(question))
+    if not original <= set(find_skus(query)) <= original | {sku}:
+        return False
+    if not normalise(query) or len(query) > 200 or re.search(r"[\r\n.!;]", query):
+        return False
+    if find_instruction(query) or find_private(query) or has_live_data(query):
+        return False
+    if _negations(question) != _negations(query):
+        return False
+    if set(re.findall(r"\b\d+\b", query)) - set(re.findall(r"\b\d+\b", question)):
+        return False
+    return set(topics(question)) <= set(topics(query))
+
+
+def search_once(search: Search, question: str, sku: str | None) -> Research:
+    scope = {sku} if sku else set(find_skus(question))
+    passages = [p for p in search(question, sku) if in_scope(p, scope)]
+    return Research(passages, [question], assess(question, passages))
+
+
+def retry(
+    search: Search, first: Research, sku: str | None, model_call: ModelCall | None
+) -> Research:
+    question = first.queries[0]
+    if first.rewritten:
+        return first
+    query = rewrite(question, sku, first.assessment.missing, model_call)
+    if not query or normalise(query) == normalise(question):
+        return first
+    again = search_once(search, query, sku).passages
+    # Preserve one source per topic before filling spare slots with redundant matches.
+    # An existing citation must never change its meaning on the second pass.
+    by_id = {p.chunk_id: p for p in first.passages}
+    fresh = [p for p in again if p.chunk_id not in by_id]
+    missing = set(first.assessment.missing)
+    closing = [p for p in fresh if not missing or relevant(question, p) & missing]
+    pool = list(dict.fromkeys([*closing, *first.passages, *fresh]))
+    covered: set[str] = set()
+    chosen = []
+    for passage in pool:
+        if new := relevant(question, passage) - covered:
+            chosen.append(passage)
+            covered.update(new)
+    merged = list(dict.fromkeys([*chosen, *pool]))[:TOP_K]
+    return Research(merged, [question, query], assess(question, merged))
 
 
 def research(
     search: Search, question: str, sku: str | None, model_call: ModelCall | None = None
 ) -> Research:
     """First pass, evidence check, then at most one more pass."""
-    passages = search(question, sku)
-    assessment = assess(question, passages)
-    if assessment.enough:
-        return Research(passages, [question], assessment)
-    query = rewrite(question, sku, assessment.missing, model_call)
-    if not query or normalise(query) == normalise(question):
-        return Research(passages, [question], assessment)
-    again = search(query, sku)
-    # Passages that close the gap lead. The rest of the first pass stays ahead of the second, because
-    # it matched the customer's own words.
-    closing = [p for p in again if covers(p) & set(assessment.missing)] if passages else again
-    merged = list({p.chunk_id: p for p in [*closing, *passages, *again]}.values())[:3]
-    return Research(merged, [question, query], assess(question, merged))
+    first = search_once(search, question, sku)
+    return first if first.assessment.enough else retry(search, first, sku, model_call)
