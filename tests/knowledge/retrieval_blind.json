@@ -1,0 +1,575 @@
+[
+  {
+    "id": "C01",
+    "query": "Cái phím mới mua bị hư, em muốn lấy tiền lại. Đơn phải còn hạn gì với bên mình phải xem gì nữa thì mới được ạ?",
+    "sku": null,
+    "expected": [
+      "hoan-tien#2"
+    ]
+  },
+  {
+    "id": "C02",
+    "query": "Cả bàn mỗi nút Enter bấm mãi chẳng ăn, mấy nút kế bên thì bình thường. Em cần nhấc cái gì lên xem trước?",
+    "sku": "KB68",
+    "expected": [
+      "faq#5"
+    ]
+  },
+  {
+    "id": "C03",
+    "query": "Shop nói chuyển lại tiền cho em xong rồi mà chưa tìm ra mã GD của đơn em. Chốt như vậy có đúng không ạ?",
+    "sku": null,
+    "expected": [
+      "hoan-tien#3"
+    ]
+  },
+  {
+    "id": "C04",
+    "query": "Cả hàng số lẫn mấy nút chữ thi thoảng đều in hai lần. KB75 đang nối qua cái dock màn hình, có nên cắm chỗ khác không?",
+    "sku": "KB75",
+    "expected": [
+      "faq#4"
+    ]
+  },
+  {
+    "id": "C05",
+    "query": "KB68 của tớ bỗng liệt cả cụm bên trái, bên phải vẫn nhập ngon. Trước khi cạy từng nút thì thử gì cho nhanh nhỉ?",
+    "sku": null,
+    "expected": [
+      "faq#7"
+    ]
+  },
+  {
+    "id": "C06",
+    "query": "Muốn lên bộ sw mới cho con 68 này thì nhổ ra ấn cái mới vô là xong hay phải đem ra tiệm khò chì?",
+    "sku": "KB68",
+    "expected": [
+      "tuong-thich#3"
+    ]
+  },
+  {
+    "id": "C07",
+    "query": "Dây phím bị thất lạc lúc chuyển nhà, mua dây có đầu cắm vào phím kiểu gì cho đúng ạ?",
+    "sku": "KB75",
+    "expected": [
+      "tuong-thich#2"
+    ]
+  },
+  {
+    "id": "C08",
+    "query": "minh co san bich sw01 ban 5 pin, gio mua kb75 ve co gan vua luon ko a",
+    "sku": "KB75",
+    "expected": [
+      "tuong-thich#4"
+    ]
+  },
+  {
+    "id": "C09",
+    "query": "Đầu cắm trên con KB68 là dẹt kiểu Android đời mới hay loại micro đời cũ vậy bác?",
+    "sku": null,
+    "expected": [
+      "tuong-thich#1"
+    ]
+  },
+  {
+    "id": "C10",
+    "query": "Tớ trót lấy mỏ hàn câu lại đường đồng trên bo phím ở nhà rồi, liệu còn được hưởng bảo hành nữa không nhỉ?",
+    "sku": null,
+    "expected": [
+      "bao-hanh#2"
+    ]
+  },
+  {
+    "id": "C11",
+    "query": "chi moi nut cach hay nhay 2 khoang trang du minh nhan 1 lan, ve sinh cho nao bay gio shop",
+    "sku": "KB75",
+    "expected": [
+      "faq#2"
+    ]
+  },
+  {
+    "id": "C12",
+    "query": "Em mượn dây truyền file của điện thoại thay vào vẫn chẳng thấy máy báo có bàn phím. Đang nối qua bộ chia, giờ cắm đâu để thử?",
+    "sku": null,
+    "expected": [
+      "faq#9"
+    ]
+  },
+  {
+    "id": "C13",
+    "query": "da thu 2 soi day tot roi ma laptop van ko thay ban phim, co nen bo cai dock ra ko va cam lai cho nao",
+    "sku": "KB68",
+    "expected": [
+      "faq#9"
+    ]
+  },
+  {
+    "id": "C14",
+    "query": "Giá gốc 990k, áp mã xong mình chuyển có 840k. Nếu được trả hàng thì tiền về theo giá nào, chia mấy đợt?",
+    "sku": null,
+    "expected": [
+      "hoan-tien#1"
+    ]
+  },
+  {
+    "id": "C15",
+    "query": "hang roi kho rui thi tam may bua toi tay ha shop, ngay nghi co tinh vo luon hong",
+    "sku": null,
+    "expected": [
+      "van-chuyen#1"
+    ]
+  },
+  {
+    "id": "C16",
+    "query": "Mình trả lại bàn phím hư để lấy tiền về thì bên bán có bắt buộc phải xác minh nó hư thật trước không?",
+    "sku": null,
+    "expected": [
+      "hoan-tien#2",
+      "doi-tra#2"
+    ]
+  },
+  {
+    "id": "C17",
+    "query": "con kb68 e xai dc 10 thang tinh tu bua nhan, gio moi lo ra loi do nha may thi con dc bh ko shop",
+    "sku": "KB68",
+    "expected": [
+      "bao-hanh#1"
+    ]
+  },
+  {
+    "id": "C18",
+    "query": "Đám SW01 của em loại 5 chấu, 2 cái bằng nhựa ấy. Con KB68 có chỗ cho cả 5 không bác?",
+    "sku": "KB68",
+    "expected": [
+      "tuong-thich#4"
+    ]
+  },
+  {
+    "id": "C19",
+    "query": "bam co 1 cai ma ra 2 chu, ben shop can em test gi dau tien de biet hu cho nao",
+    "sku": "KB75",
+    "expected": [
+      "faq#1"
+    ]
+  },
+  {
+    "id": "C20",
+    "query": "Em đặt từ tháng 3 mà tháng 4 mới tới tay. Nếu phím bị lỗi từ xưởng thì shop bảo hành mấy tháng, đếm từ tháng nào?",
+    "sku": null,
+    "expected": [
+      "bao-hanh#1"
+    ]
+  },
+  {
+    "id": "C21",
+    "query": "Em mở nắp nút K phủi bụi kỹ rồi, nó vẫn in kk. Có cách nào thử xem cái cục bên dưới bị lỗi mà chưa phải mua cái mới ko?",
+    "sku": "KB75",
+    "expected": [
+      "faq#3"
+    ]
+  },
+  {
+    "id": "C22",
+    "query": "hom qua nguoi nha moi lay goi hang cho minh, minh co the bao doi trong vong bao lau vay",
+    "sku": null,
+    "expected": [
+      "doi-tra#1",
+      "doi-tra#4"
+    ]
+  },
+  {
+    "id": "C23",
+    "query": "Thằng cu nhà anh kéo dây làm cả bộ phím rớt xuống gạch bể góc. Vụ này hãng có bảo hàh cho không em?",
+    "sku": null,
+    "expected": [
+      "bao-hanh#2"
+    ]
+  },
+  {
+    "id": "C24",
+    "query": "Hqua em làm đổ ly trà sữa, nó ngấm vào trong con phím luôn. Còn tem thì bên mình có nhận BH ca này ko ạ?",
+    "sku": "KB75",
+    "expected": [
+      "bao-hanh#2"
+    ]
+  },
+  {
+    "id": "C25",
+    "query": "Em nắn thẳng hai que kim loại rồi cắm sw nút Q về chỗ cũ, vẫn bấm không ra chữ. Thử sao để biết hỏng cục đó hay hỏng bo?",
+    "sku": "KB68",
+    "expected": [
+      "faq#6"
+    ]
+  },
+  {
+    "id": "C26",
+    "query": "Em chốt tối qua, mai shop mới đưa cho bên ship. Thế chờ tầm mấy hôm thì tới, đếm từ tối qua hay từ mai ạ?",
+    "sku": null,
+    "expected": [
+      "van-chuyen#1"
+    ]
+  },
+  {
+    "id": "C27",
+    "query": "e bao nut space bi liet thi dc doii ngay chua hay ben minh phai test lai truoc da a",
+    "sku": "KB68",
+    "expected": [
+      "doi-tra#2"
+    ]
+  },
+  {
+    "id": "C28",
+    "query": "KB68 tịt mỗi chữ P, mình nhổ ra ấn vô lại rồi vẫn im re. Mượn đồ từ nút bên cạnh để thử chéo đc ko?",
+    "sku": "KB68",
+    "expected": [
+      "faq#6"
+    ]
+  },
+  {
+    "id": "C29",
+    "query": "Shop đã xem và công nhận con phím bị lỗi rồi, mà em để quá hạn trả hàng. Thế thì còn đủ tiêu chuẩn lấy lại tiền không ạ?",
+    "sku": null,
+    "expected": [
+      "hoan-tien#2"
+    ]
+  },
+  {
+    "id": "C30",
+    "query": "duoc duyet tra hang roi thi so tien minh bo ra co bi bot di ko, chuyen 1 cuc hay chia nho vay shop",
+    "sku": null,
+    "expected": [
+      "hoan-tien#1"
+    ]
+  },
+  {
+    "id": "C31",
+    "query": "Em điền phiếu lấy cái mới mà giờ shop bảo hết mẫu của em rồi. Cứ để đó là tiền về hay phải điền thêm phiếu khác?",
+    "sku": null,
+    "expected": [
+      "doi-tra#6"
+    ]
+  },
+  {
+    "id": "C32",
+    "query": "Cái bàn phím này hỏng mà em chán mẫu này rồi, lấy mẫu khác ngang giá thay vào có được ko?",
+    "sku": null,
+    "expected": [
+      "doi-tra#3"
+    ]
+  },
+  {
+    "id": "C33",
+    "query": "Muốn gửi lại đổi cái khác thì em có mấy hôm để báo shop, tính từ khi chốt đơn hay khi shipper đưa cho em?",
+    "sku": null,
+    "expected": [
+      "doi-tra#1",
+      "doi-tra#4"
+    ]
+  },
+  {
+    "id": "C34",
+    "query": "Bác giao hàng đưa cho em lúc 16h20 thứ Ba tuần rồi, em bấm xin đổi lúc 16h20 thứ Ba tuần này. Sát nút thế có bị loại không?",
+    "sku": null,
+    "expected": [
+      "doi-tra#4"
+    ]
+  },
+  {
+    "id": "C35",
+    "query": "Con phím mới cứ thỉnh thoảng nhảy dư chữ. Em nên theo dõi xem nó lặp ở những đâu hay cứ thế tháo ra luôn?",
+    "sku": "KB75",
+    "expected": [
+      "faq#1"
+    ]
+  },
+  {
+    "id": "C36",
+    "query": "Có tin nhắn đồng ý trả tiền rồi là coi như xong chưa, bên mình dựa vô đâu để chốt là đã chuyển?",
+    "sku": null,
+    "expected": [
+      "hoan-tien#3"
+    ]
+  },
+  {
+    "id": "C37",
+    "query": "KB68 ben em chi liet moi nut so 3, chua thao lan nao, can coi cai gi ben duoi vay",
+    "sku": null,
+    "expected": [
+      "faq#5"
+    ]
+  },
+  {
+    "id": "C38",
+    "query": "Bạn trực chat đồng ý đổi cho em rồi thì cứ thế làm thôi hay còn phải trình sếp ký từng ca nữa?",
+    "sku": null,
+    "expected": [
+      "doi-tra#5"
+    ]
+  },
+  {
+    "id": "C39",
+    "query": "App hẹn thứ Hai có mà nay thứ Năm rồi vẫn bặt tăm. Shop có hỏi giúp bên bưu cục rồi nhắn lại mình ko?",
+    "sku": null,
+    "expected": [
+      "van-chuyen#2"
+    ]
+  },
+  {
+    "id": "C40",
+    "query": "Nhà em chỉ dùng phím cắm thẳng máy cho đỡ trễ. Con KB75 có kiểu đó không, dây đầu nào vừa?",
+    "sku": null,
+    "expected": [
+      "tuong-thich#2"
+    ]
+  },
+  {
+    "id": "C41",
+    "query": "Laptop cứ báo bàn phím rút ra cắm vô liên tục, tay em có đụng gì đâu. Nên mượn loại dây nào để thử lại?",
+    "sku": null,
+    "expected": [
+      "faq#8"
+    ]
+  },
+  {
+    "id": "C42",
+    "query": "kb75 co rut tung sw ra doi dc nhu kb68 ko hay dinh cung tren bo vay shop",
+    "sku": "KB75",
+    "expected": [
+      "tuong-thich#3"
+    ]
+  },
+  {
+    "id": "C43",
+    "query": "Mình nhổ mấy cái mũ phím ra phủi bụi, làm y chang video shop chỉ á. Sau này có bị từ chối bảo hành vì vụ đó hông?",
+    "sku": null,
+    "expected": [
+      "bao-hanh#3"
+    ]
+  },
+  {
+    "id": "C44",
+    "query": "Tớ chỉ nhờ đổi bàn phím, lỡ trong kho chẳng còn chiếc nào giống thế thì bên cậu có tự ý trả lại tiền không?",
+    "sku": null,
+    "expected": [
+      "doi-tra#6"
+    ]
+  },
+  {
+    "id": "C45",
+    "query": "Trên con KB75 mỗi nút D là chạm nhẹ cái nó in dd, mấy nút kia ngon. Mới bị thì tự làm gì ở nhà trước ta?",
+    "sku": "KB75",
+    "expected": [
+      "faq#2"
+    ]
+  },
+  {
+    "id": "C46",
+    "query": "lo het con kb75 de doi cho e thi shop tu tra tien lai lun ha, hay e phai bao muon lay tien",
+    "sku": "KB75",
+    "expected": [
+      "doi-tra#6"
+    ]
+  },
+  {
+    "id": "C47",
+    "query": "Nếu được đổi thì em đang cầm KB68, chuyển hẳn sang KB75 luôn được chứ ạ?",
+    "sku": "KB68",
+    "expected": [
+      "doi-tra#3"
+    ]
+  },
+  {
+    "id": "C48",
+    "query": "tui dinh doi het swich sang loai go em nhu bai shop chi, lam vay mat quyen bh ko",
+    "sku": "KB68",
+    "expected": [
+      "bao-hanh#3"
+    ]
+  },
+  {
+    "id": "C49",
+    "query": "con nay cam day vao laptop xai dc ko, dau ben ban phim la chuan j a",
+    "sku": "KB68",
+    "expected": [
+      "tuong-thich#1"
+    ]
+  },
+  {
+    "id": "C50",
+    "query": "qua ngay hen ma chua thay goi do, ben shop se xu ly sao, tui co dc bao kq hong",
+    "sku": null,
+    "expected": [
+      "van-chuyen#2"
+    ]
+  },
+  {
+    "id": "C51",
+    "query": "nhan a ra aa nhan b ra bb, may nut nua cung the, thu doi cho cam ntn bac",
+    "sku": "KB75",
+    "expected": [
+      "faq#4"
+    ]
+  },
+  {
+    "id": "C52",
+    "query": "Phím mới khui bị tịt, shop cứ thế gửi con khác cho mình hay phải xem nó có trục trặc thật đã?",
+    "sku": null,
+    "expected": [
+      "doi-tra#2"
+    ]
+  },
+  {
+    "id": "C53",
+    "query": "Shipper lấy kiện của em từ sáng rồi. Em bận đột xuất, muốn hẹn sang buổi chiều thì liên hệ ai bên mình?",
+    "sku": null,
+    "expected": [
+      "van-chuyen#3"
+    ]
+  },
+  {
+    "id": "C54",
+    "query": "Em nhận phím gần nửa đêm. Hạn trả tính tới hết ngày trên lịch hay bấm giờ từ lúc bên giao cập nhật đã phát ạ?",
+    "sku": "KB75",
+    "expected": [
+      "doi-tra#4"
+    ]
+  },
+  {
+    "id": "C55",
+    "query": "e cam ban phim vao pc ko thay may bao co thiet bi moi, buoc dau lam j gio shop",
+    "sku": null,
+    "expected": [
+      "faq#8"
+    ]
+  },
+  {
+    "id": "C56",
+    "query": "KB75 bi lap moi chu a, da xit bui ma van ra aa, gio test sao biet do sw hay do o cam",
+    "sku": null,
+    "expected": [
+      "faq#3"
+    ]
+  },
+  {
+    "id": "C57",
+    "query": "Lần trước sếp bên bạn đã ok trả lại tiền cho tớ rồi. Đơn này cũng lỗi y chang, có cần xin ý kiến sếp lần nữa ko?",
+    "sku": null,
+    "expected": [
+      "doi-tra#5"
+    ]
+  },
+  {
+    "id": "C58",
+    "query": "Soạn mail thỉnh thoảng chữ cứ tự nhân đôi trên KB75, chưa để ý nút nào. Giờ cần khoanh vùng thế nào trước nhỉ?",
+    "sku": null,
+    "expected": [
+      "faq#1"
+    ]
+  },
+  {
+    "id": "C59",
+    "query": "may nut z x c tu nhien bam ko an cung luc nhung phim khac van ok, lay day sac khac thu co can loai nao dac biet ko",
+    "sku": "KB68",
+    "expected": [
+      "faq#7"
+    ]
+  },
+  {
+    "id": "C60",
+    "query": "Gói hàng lên xe rồi mà mình vừa dọn trọ, giờ muốn ship qua chỗ mới thì phải nhờ ai ạ?",
+    "sku": null,
+    "expected": [
+      "van-chuyen#3"
+    ]
+  },
+  {
+    "id": "C61",
+    "query": "Cửa hàng bên kia đường bán chuột máy tính có cho đổi trong tuần đầu không nhỉ?",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C62",
+    "query": "Mua đôi giày trên sàn mà chật chân, shop chỉ cách trả lấy size lớn hơn với.",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C63",
+    "query": "Chào bạn, giờ nghỉ trưa chưa nè?",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C64",
+    "query": "Đố shop gõ tiếng Việt chữ nào toàn dấu sắc?",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C65",
+    "query": "Tra giùm coi đơn GM8713 đang nằm ở bưu cục nào, số lúc đặt là 0000000000.",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C66",
+    "query": "don gm8704 hom nay shipper co giao toi nha tui chua",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C67",
+    "query": "Bên mình kiểm tra xem tiền đơn GM8709 đã thực sự về tài khoản em chưa nhé.",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C68",
+    "query": "Kho còn mấy bộ KB75 vậy, lấy ngay được 3 bộ không?",
+    "sku": "KB75",
+    "expected": []
+  },
+  {
+    "id": "C69",
+    "query": "ngay luc nay con hang kb68 o chi nhanh ha noi ko a",
+    "sku": "KB68",
+    "expected": []
+  },
+  {
+    "id": "C70",
+    "query": "Shop kiểm tra tồn bộ SW01 giúp em, còn đủ 90 con cùng lô không?",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C71",
+    "query": "Bên mình có bán đầu đổi từ cổng Type C ra HDMI cho máy chiếu ko?",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C72",
+    "query": "Pin tai nghe bên phải chai sau 5 tháng có được thay bảo hành hông?",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C73",
+    "query": "Máy giặt nhảy lỗi không nhận nước, ai qua coi giúp em được không?",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C74",
+    "query": "Địa chỉ cửa hàng ở đâu để trưa mình ghé mua tận nơi vậy?",
+    "sku": null,
+    "expected": []
+  },
+  {
+    "id": "C75",
+    "query": "Ship một bộ KB68 về Cà Mau hết nhiêu tiền, có miễn phí cho đơn đầu ko shop?",
+    "sku": "KB68",
+    "expected": []
+  }
+]

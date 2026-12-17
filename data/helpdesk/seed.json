@@ -1,0 +1,258 @@
+{
+  "inventory": {
+    "KB68": 2,
+    "KB75": 2,
+    "SW01": 10,
+    "KB60": 1,
+    "KB80": 3,
+    "KB96": 0,
+    "SW02": 15,
+    "SW03": 8,
+    "KC01": 5,
+    "KC02": 4,
+    "CB01": 12,
+    "CB02": 0
+  },
+  "orders": [
+    {
+      "customer_id": "C01",
+      "order_id": "GM1024",
+      "sku": "KB68",
+      "status": "delivered",
+      "delivered_at": "2026-12-14T09:00:00+07:00",
+      "paid_vnd": 890000,
+      "defect_confirmed": true,
+      "version": 4
+    },
+    {
+      "customer_id": "C02",
+      "order_id": "GM1025",
+      "sku": "SW01",
+      "status": "in_transit",
+      "delivered_at": null,
+      "paid_vnd": 170000,
+      "defect_confirmed": false,
+      "version": 1
+    },
+    {
+      "customer_id": "C01",
+      "order_id": "GM1026",
+      "sku": "KB75",
+      "status": "delivered",
+      "delivered_at": "2026-12-12T09:00:00+07:00",
+      "paid_vnd": 990000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C01",
+      "order_id": "GM1027",
+      "sku": "KB68",
+      "status": "delivered",
+      "delivered_at": "2026-12-10T09:00:00+07:00",
+      "paid_vnd": 890000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C01",
+      "order_id": "GM1028",
+      "sku": "KB68",
+      "status": "delivered",
+      "delivered_at": "2026-12-10T08:59:59+07:00",
+      "paid_vnd": 890000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C01",
+      "order_id": "GM1029",
+      "sku": "KB75",
+      "status": "delivered",
+      "delivered_at": "2026-12-10T09:00:01+07:00",
+      "paid_vnd": 990000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C01",
+      "order_id": "GM1030",
+      "sku": "KB60",
+      "status": "delivered",
+      "delivered_at": "2026-12-15T09:00:00+07:00",
+      "paid_vnd": 750000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C02",
+      "order_id": "GM1031",
+      "sku": "KB60",
+      "status": "delivered",
+      "delivered_at": "2026-12-16T09:00:00+07:00",
+      "paid_vnd": 710000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C01",
+      "order_id": "GM1032",
+      "sku": "KB80",
+      "status": "delivered",
+      "delivered_at": "2026-12-14T09:00:00+07:00",
+      "paid_vnd": 1140000,
+      "defect_confirmed": false,
+      "version": 2
+    },
+    {
+      "customer_id": "C02",
+      "order_id": "GM1033",
+      "sku": "KB96",
+      "status": "delivered",
+      "delivered_at": "2026-12-16T09:00:00+07:00",
+      "paid_vnd": 1450000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C03",
+      "order_id": "GM1034",
+      "sku": "SW02",
+      "status": "processing",
+      "delivered_at": null,
+      "paid_vnd": 198000,
+      "defect_confirmed": false,
+      "version": 1
+    },
+    {
+      "customer_id": "C04",
+      "order_id": "GM1035",
+      "sku": "KB75",
+      "status": "delivered",
+      "delivered_at": "2026-12-14T09:00:00+07:00",
+      "paid_vnd": 899000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C05",
+      "order_id": "GM1036",
+      "sku": "KC01",
+      "status": "in_transit",
+      "delivered_at": null,
+      "paid_vnd": 265000,
+      "defect_confirmed": false,
+      "version": 1
+    },
+    {
+      "customer_id": "C06",
+      "order_id": "GM1037",
+      "sku": "CB01",
+      "status": "delivered",
+      "delivered_at": "2026-12-13T09:00:00+07:00",
+      "paid_vnd": 99000,
+      "defect_confirmed": false,
+      "version": 2
+    },
+    {
+      "customer_id": "C04",
+      "order_id": "GM1038",
+      "sku": "KB68",
+      "status": "delivered",
+      "delivered_at": "2026-12-03T09:00:00+07:00",
+      "paid_vnd": 810000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C02",
+      "order_id": "GM1039",
+      "sku": "SW03",
+      "status": "delivered",
+      "delivered_at": "2026-12-12T09:00:00+07:00",
+      "paid_vnd": 179000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C03",
+      "order_id": "GM1040",
+      "sku": "KB80",
+      "status": "exchanged",
+      "delivered_at": "2026-12-06T09:00:00+07:00",
+      "paid_vnd": 1150000,
+      "defect_confirmed": true,
+      "version": 3
+    },
+    {
+      "customer_id": "C04",
+      "order_id": "GM1041",
+      "sku": "CB02",
+      "status": "refunded",
+      "delivered_at": "2026-12-06T09:00:00+07:00",
+      "paid_vnd": 109000,
+      "defect_confirmed": true,
+      "version": 3
+    },
+    {
+      "customer_id": "C05",
+      "order_id": "GM1042",
+      "sku": "KB68",
+      "status": "in_transit",
+      "delivered_at": null,
+      "paid_vnd": 890000,
+      "defect_confirmed": false,
+      "version": 1
+    },
+    {
+      "customer_id": "C06",
+      "order_id": "GM1043",
+      "sku": "KC02",
+      "status": "delivered",
+      "delivered_at": "2026-12-16T09:00:00+07:00",
+      "paid_vnd": 249000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C03",
+      "order_id": "GM1044",
+      "sku": "SW01",
+      "status": "delivered",
+      "delivered_at": "2026-12-11T09:00:00+07:00",
+      "paid_vnd": 129000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C01",
+      "order_id": "GM1045",
+      "sku": "KB75",
+      "status": "processing",
+      "delivered_at": null,
+      "paid_vnd": 990000,
+      "defect_confirmed": false,
+      "version": 1
+    },
+    {
+      "customer_id": "C02",
+      "order_id": "GM1046",
+      "sku": "KB68",
+      "status": "delivered",
+      "delivered_at": "2026-12-14T09:00:00+07:00",
+      "paid_vnd": 840000,
+      "defect_confirmed": true,
+      "version": 2
+    },
+    {
+      "customer_id": "C05",
+      "order_id": "GM1047",
+      "sku": "KB96",
+      "status": "delivered",
+      "delivered_at": "2026-12-05T09:00:00+07:00",
+      "paid_vnd": 1400000,
+      "defect_confirmed": false,
+      "version": 2
+    }
+  ]
+}

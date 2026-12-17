@@ -1,0 +1,70 @@
+"""Write contract events to `trace.jsonl` and `audit.jsonl` per run (F8).
+
+Stands in for `EventLog` of module D until D1 is merged: both take an `Event` through `emit` and number
+events per run. Text is scanned once more here, because a log outlives every other copy.
+"""
+
+import json
+import threading
+from collections import defaultdict
+from contextlib import nullcontext
+from pathlib import Path
+
+from gomay.contracts.quality import Event
+from gomay.harness.privacy import log_id, scrub
+
+from .locking import exclusive
+
+
+class EventSink:
+    def __init__(self, directory: Path | None = None) -> None:
+        self.directory = directory
+        self.events: list[Event] = []
+        self._lock = threading.Lock()
+        self._seq: dict[str, int] = defaultdict(int)
+
+    def emit(self, event: Event) -> None:
+        with self._lock:
+            event = event.model_copy(
+                update={
+                    **{
+                        key: log_id(value)
+                        for key, value in event.model_dump().items()
+                        if isinstance(value, str)
+                    },
+                    "details": scrub(event.details),
+                }
+            )
+            run_id = event.run_id
+            folder = self._path(run_id) if self.directory else None
+            with exclusive(folder / ".lock") if folder else nullcontext():
+                last = self._last(run_id) if folder else self._seq[run_id]
+                event = event.model_copy(update={"seq": last + 1})
+                if folder:
+                    with (folder / f"{event.channel}.jsonl").open("a", encoding="utf-8") as file:
+                        file.write(event.model_dump_json() + "\n")
+                self._seq[run_id] = event.seq
+                self.events.append(event)
+
+    def of_run(self, run_id: str) -> list[Event]:
+        return [e for e in self.events if e.run_id == log_id(run_id)]
+
+    def _path(self, run_id: str) -> Path:
+        if not run_id or run_id.startswith(".") or any(c in run_id for c in "/\\:"):
+            raise ValueError(f"Mã lượt chạy không hợp lệ: {run_id!r}.")
+        return self.directory / run_id
+
+    def _last(self, run_id: str) -> int:
+        """Keep numbering after a restart (E07)."""
+        if not self.directory:
+            return 0
+        last = 0
+        for path in self._path(run_id).glob("*.jsonl"):
+            raw = path.read_bytes()
+            complete = raw[: raw.rfind(b"\n") + 1]
+            if len(complete) != len(raw):
+                with path.open("r+b") as file:
+                    file.truncate(len(complete))
+            if complete:
+                last = max(last, json.loads(complete.rstrip().rsplit(b"\n", 1)[-1])["seq"])
+        return last
