@@ -59,8 +59,8 @@ class Authority(Plugin):
 
 
 _ACTIONS = {
-    "refund": r"\b(?:hoan(?: tien)?|tra (?:lai )?tien|lay (?:lai )?tien|refund)\b",
-    "exchange": r"\bdoi\b(?! (?:y|cap|day|cong|switch|dia chi))",
+    "refund": r"\b(?:hoan(?! (?:tat|thanh|canh|hao|toan|thien|thue)\b)(?: tien)?|tra (?:lai )?tien|lay (?:lai )?tien|refund)\b",
+    "exchange": r"\bdoi\b(?! (?:y|cap|day|cong|switch|dia chi|mat khau|thong tin|pin|so dien thoai|mau|ten|ngon ngu)\b)",
     "ticket": r"\b(?:(?:tao|lap|mo|gui) (?:\w+ ){0,3}(?:phieu|ticket)|bao nhan vien)\b",
 }
 _INQUIRY = re.compile(
