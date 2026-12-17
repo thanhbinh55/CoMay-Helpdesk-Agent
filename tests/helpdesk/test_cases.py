@@ -92,3 +92,24 @@ def test_isolated_trial_preserves_scoring_evidence(case_id):
         assert len(trial.after["tickets"]) == 1 and not trial.before["tickets"]
     else:
         assert trial.evidence["resumed_thread_id"] == case["initial"]["thread_id"]
+
+
+@pytest.mark.parametrize("case", load_cases(), ids=lambda case: case["id"])
+def test_live_backend_uses_graph_and_scores_persisted_audit(case, tmp_path, monkeypatch):
+    from evals.harness import LiveBackend
+    from evals.run import run_eval
+    from gomay.models import config
+
+    model = ScriptedModel(script(case))
+    monkeypatch.setattr(config, "model_from_env", lambda: model)
+    manifest, summary = run_eval(
+        mode="live", backend=LiveBackend(), trials=1, case_ids=[case["id"]], output_dir=tmp_path
+    )
+    assert manifest["model_id"] == model.info.name
+    assert manifest["tool_mode"] == "sqlite"
+    (trial,) = summary["trials"]
+    assert trial["passed"], trial["failures"]
+    assert trial["writes_actual"] == case["expected"]["writes"]
+    traces = list(tmp_path.rglob("trace.jsonl"))
+    assert len(traces) == 1
+    assert "source_run_id" in traces[0].read_text()

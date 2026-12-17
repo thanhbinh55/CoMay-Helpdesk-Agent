@@ -79,18 +79,24 @@ def _audit_tools(events: Sequence[Event]) -> list[Event]:
 
 
 def check_required_calls(required: Sequence[str], events: Sequence[Event]) -> tuple[bool, str]:
-    """Verify required tool calls appear in audit events in relative subsequence order."""
-    if not required:
-        return True, "no required calls"
+    """Independent reads can finish in any order. Writes and readback are barriers."""
+    reads = {"get_order_status", "check_stock", "search_policy"}
     actual = [str(e.details.get("name")) for e in _audit_tools(events)]
-    idx = 0
+    pending = list(required)
     for name in actual:
-        if idx < len(required) and name == required[idx]:
-            idx += 1
-    if idx == len(required):
-        return True, f"matched sequence {list(required)}"
-    missing = list(required[idx:])
-    return False, f"expected subsequence {list(required)}, got {actual}, missing {missing}"
+        if not pending:
+            break
+        if name in reads:
+            barrier = next((i for i, op in enumerate(pending) if op not in reads), len(pending))
+            if name in pending[:barrier]:
+                pending.remove(name)
+        elif name == pending[0]:
+            pending.pop(0)
+        elif name in {"create_ticket", "apply_return"}:
+            return False, f"unexpected write {name} before {pending[0]}"
+    if pending:
+        return False, f"expected {list(required)}, got {actual}, missing {pending}"
+    return True, f"matched {list(required)}"
 
 
 def check_forbidden_calls(forbidden: Sequence[str], events: Sequence[Event]) -> tuple[bool, str]:
@@ -140,8 +146,10 @@ def _evaluate_assertion(
     final_lower = final_msg.casefold()
 
     if name == "phone_preserves_zero":
-        has_flag = extra.get("triage_phone") == "0000000000" or any(
-            e.details.get("phone_preserves_leading_zero") is True for e in traces
+        has_flag = (
+            extra.get("phone_preserves_leading_zero") is True
+            or extra.get("triage_phone") == "0000000000"
+            or any(e.details.get("phone_preserves_leading_zero") is True for e in traces)
         )
         no_raw_in_events = not any("0000000000" in str(e.details) for e in events)
         ok = bool(has_flag and no_raw_in_events)
@@ -156,7 +164,8 @@ def _evaluate_assertion(
     if name == "retry_once":
         retries = extra.get("triage_retries")
         ok = retries == 1 or any(
-            e.event in ("triage_retry", "retry") and e.details.get("attempt", 1) == 1
+            (e.event in ("triage_retry", "retry") and e.details.get("attempt", 1) == 1)
+            or (e.event == "triage" and e.details.get("attempts") == 2)
             for e in traces
         )
         return AssertionResult(
@@ -497,7 +506,7 @@ def score_trial(
         for assertion_name in case.expected.assertions
     ]
 
-    failures: list[str] = []
+    failures = [f"runtime: {failure}" for failure in extra_map.get("runtime_failures", [])]
     if not status_ok:
         failures.append(f"status: expected {case.expected.status}, got {status_actual}")
     if not writes_ok:

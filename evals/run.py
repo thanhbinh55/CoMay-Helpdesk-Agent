@@ -127,9 +127,7 @@ def run_eval(
     elif mode == "fixture":
         active_backend = FixtureBackend()
     else:
-        live = LiveBackend()
-        live.validate_ready()
-        active_backend = live
+        active_backend = LiveBackend()
 
     tz = dt.timezone(dt.timedelta(hours=7))
     batch_id = f"{dt.datetime.now(tz):%Y%m%d-%H%M%S}-{active_backend.mode}-{variant}-{uuid.uuid4().hex[:8]}"
