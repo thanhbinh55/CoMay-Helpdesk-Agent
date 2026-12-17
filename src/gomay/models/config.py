@@ -43,6 +43,14 @@ PROVIDERS = {
         # With reasoning off, 6 of 48 Vietnamese answers had broken words. With "low" none did.
         {"reasoning_effort": "low"},
     ),
+    "deploy-1214": Provider(
+        "https://api-cdn.deploy.com/api/v1",
+        ("DEPLOY_API_KEY",),
+        ModelInfo(
+            "deepseek-ai/deepseek-v4.1-flash-1214", 1_000_000, 4_000, 0.10, 0.35, cached_price=0.003
+        ),
+        {"reasoning_effort": "low"},
+    ),
 }
 
 
