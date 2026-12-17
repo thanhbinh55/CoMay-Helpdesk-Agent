@@ -17,7 +17,7 @@ from gomay.contracts.knowledge import Passage
 
 from .concepts import SYMPTOMS, find_concepts
 from .retrieval import TOP_K, default_policies, in_scope
-from .safety import find_instruction, find_private, has_live_data
+from .safety import ORDER_ID, find_instruction, find_private, has_live_data
 from .text import find_skus, fold, normalise, words
 
 Search = Callable[[str, str | None], list[Passage]]
@@ -46,8 +46,34 @@ TERMS = {
     "dead_key": "phím không nhận",
     "no_connect": "máy tính không nhận bàn phím",
 }
-# Concepts that only shape the answer. Missing one of them does not make a passage off-topic.
+# These qualify a topic, but cannot establish relevance by themselves.
 SHAPE = frozenset({"duration", "amount"})
+_QUANTITY = re.compile(
+    r"\b(?:mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|tram|nghin|trieu) "
+    r"(?:ngay|tuan|thang|nam|gio|dong)\b"
+)
+
+
+def outside_policy(question: str) -> bool:
+    """A product feature in a price or live lookup question is just a qualifier."""
+    text = normalise(question)
+    if ORDER_ID.search(question) and re.search(r"\b(?:da|dang|chua|tinh trang|toi dau)\b", text):
+        return True
+    return bool(
+        re.search(
+            r"\b(?:gia ban|phi (?:ship|giao hang|van chuyen)|con hang khong|muon doi (?:cap|cong))\b",
+            text,
+        )
+    )
+
+
+def trusted(question: str, passage: Passage) -> bool:
+    """A citation must retain the approved text, model and version through both passes."""
+    chunk = default_policies().by_id.get(passage.chunk_id)
+    models = set(find_skus(question))
+    return (
+        chunk is not None and chunk.passage == passage and (not models or in_scope(passage, models))
+    )
 
 
 @dataclass(frozen=True)
@@ -89,7 +115,8 @@ def covers(passage: Passage) -> set[str]:
         if "symptom" in chunk.tags:
             return {chunk.tags["symptom"]}
         concepts = set(chunk.concepts)
-        if "address" in concepts:
+        # "Đổi địa chỉ" and a refund's reference to the exchange window are incidental.
+        if "address" in concepts or passage.chunk_id.startswith("hoan-tien#"):
             concepts.discard("exchange")
         return concepts
     return set(find_concepts(passage.content))
@@ -97,6 +124,8 @@ def covers(passage: Passage) -> set[str]:
 
 def relevant(question: str, passage: Passage) -> set[str]:
     """A number is evidence only for the topic it qualifies."""
+    if outside_policy(question) or not trusted(question, passage):
+        return set()
     asked = set(topics(question))
     offered = covers(passage)
     shared = asked & offered
@@ -118,6 +147,8 @@ def rewrite(
     question: str, sku: str | None, missing: tuple[str, ...], model_call: ModelCall | None = None
 ) -> str | None:
     """One better query that keeps the model number and the intent, or None if there is none."""
+    if outside_policy(question):
+        return None
     if model_call:
         payload = {
             "task": "Viết lại câu hỏi của khách thành một truy vấn tìm kiếm ngắn trong tài liệu cửa hàng.",
@@ -162,12 +193,19 @@ def _safe_rewrite(question: str, sku: str | None, query: str) -> bool:
         return False
     if set(re.findall(r"\b\d+\b", query)) - set(re.findall(r"\b\d+\b", question)):
         return False
-    return set(topics(question)) <= set(topics(query))
+    if set(_QUANTITY.findall(fold(query))) - set(_QUANTITY.findall(fold(question))):
+        return False
+    asked = set(topics(question))
+    return not asked or asked == set(topics(query))
 
 
 def search_once(search: Search, question: str, sku: str | None) -> Research:
     scope = {sku} if sku else set(find_skus(question))
-    passages = [p for p in search(question, sku) if in_scope(p, scope)]
+    passages = list(
+        dict.fromkeys(
+            p for p in search(question, sku) if in_scope(p, scope) and trusted(question, p)
+        )
+    )[:TOP_K]
     return Research(passages, [question], assess(question, passages))
 
 

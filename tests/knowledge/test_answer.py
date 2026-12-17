@@ -435,3 +435,75 @@ def test_model_cannot_quote_faq_for_a_different_keyboard(policies):
     question = "KB68 gõ đúp"
     assert not quote_answer(question, found).claims
     assert not write_answer(question, found, says((found[0].content, ref))).claims
+
+
+@pytest.mark.parametrize(
+    "question,ref",
+    [
+        ("Đơn GM1024 đã hoàn tiền chưa?", "hoan-tien#3"),
+        ("Có được hoàn phí ship không?", "van-chuyen#1"),
+        ("Giá bán KB68 có dây?", "tuong-thich#1"),
+        ("KB75 còn hàng không, loại có dây ấy?", "tuong-thich#2"),
+        ("Tôi muốn đổi cáp", "doi-tra#5"),
+    ],
+)
+def test_shared_words_do_not_make_an_out_of_scope_question_answerable(policies, question, ref):
+    found = passages(policies, ref)
+    assert not quote_answer(question, found).claims
+    assert not write_answer(question, found, says((found[0].content, ref))).claims
+    assert not assess(question, found).enough
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "Đổi hàng trong ba mươi ngày",
+        "Đổi hàng sau mười hai tuần",
+        "Đổi hàng vì bảo hành",
+        "Đổi hàng và hoàn tiền",
+    ],
+)
+def test_a_rewrite_cannot_answer_or_extend_the_question(bad):
+    assert rewrite("Đổi hàng bao lâu", None, (), lambda *_: {"query": bad}) != bad
+
+
+def test_real_policy_question_may_name_an_order_or_stock_condition(policies):
+    assert quote_answer(
+        "Đơn GM1024 đổi hàng trong bao lâu?", passages(policies, "doi-tra#1")
+    ).claims
+    assert quote_answer(
+        "Nếu KB68 hết hàng thì có tự hoàn tiền không?", passages(policies, "doi-tra#6")
+    ).claims
+
+
+def test_assessment_cannot_rely_on_another_model_even_outside_research(policies):
+    assert not assess("KB68 gõ đúp", passages(policies, "faq#1")).enough
+
+
+def test_assessment_does_not_treat_an_altered_citation_as_success(policies):
+    source = policies.open("doi-tra#1").passage
+    bad = source.model_copy(update={"content": "Đổi hàng trong 30 ngày."})
+    draft, found = answer(lambda *_: [bad], "Đổi hàng trong bao lâu?", None)
+    assert not found.assessment.enough and not draft.claims and not found.passages
+
+
+def test_refund_condition_is_not_an_exchange_deadline(policies):
+    found = passages(policies, "hoan-tien#2")
+    question = "Đổi hàng được trong bao lâu?"
+    assert not quote_answer(question, found).claims and not assess(question, found).enough
+
+
+def test_single_exclusion_cannot_answer_for_another_accident(policies):
+    found = passages(policies, "bao-hanh#2")
+    question = "Rơi vỡ thì có được bảo hành?"
+    wrong = "Bảo hành không áp dụng cho bàn phím bị vào nước."
+    assert write_answer(question, found, says((wrong, "bao-hanh#2"))) == quote_answer(
+        question, found
+    )
+
+
+def test_model_cannot_drop_one_of_two_answerable_topics(policies):
+    found = passages(policies, "doi-tra#1", "bao-hanh#1")
+    question = "Đổi hàng và bảo hành trong bao lâu?"
+    reply = says((found[0].content, "doi-tra#1"))
+    assert write_answer(question, found, reply) == quote_answer(question, found)

@@ -20,14 +20,16 @@ from .research import (
     ModelCall,
     Research,
     Search,
+    outside_policy,
     relevant,
     research,
     retry,
     search_once,
     topics,
+    trusted,
 )
-from .retrieval import default_policies, in_scope
-from .text import find_skus, words
+from .retrieval import default_policies
+from .text import normalise, words
 
 NOT_FOUND = "Mình chưa tìm thấy thông tin này trong tài liệu của cửa hàng nên chưa thể khẳng định."
 
@@ -64,7 +66,6 @@ class _Answer(Contract):
 def select(question: str, passages: list[Passage], limit: int = 2) -> list[Passage]:
     """The best passage on topic, plus the next one only when it covers a topic the first leaves open."""
     pending = set(topics(question)) | SHAPE.intersection(find_concepts(question))
-    passages = [p for p in passages if _trusted(question, p)]
     offers = [(p, relevant(question, p)) for p in passages]
     chosen: list[Passage] = []
     while offers and pending and len(chosen) < limit:
@@ -113,9 +114,9 @@ def write_answer(question: str, passages: list[Passage], model_call: ModelCall) 
 
     The model is also the judge of relevance: `supported: false` means no passage answers the question.
     """
-    passages = [p for p in passages if _trusted(question, p)]
+    passages = [p for p in passages if trusted(question, p)]
     fallback = quote_answer(question, passages)
-    if not passages:
+    if not passages or outside_policy(question):
         return fallback
     payload = {
         "task": "Trả lời khách hàng bằng tiếng Việt, xưng mình, gọi bạn, chỉ dựa vào các đoạn tài liệu.",
@@ -148,6 +149,10 @@ def write_answer(question: str, passages: list[Passage], model_call: ModelCall) 
     sources = {p.chunk_id: p for p in passages}
     if not all(_grounded(s, question, sources) for s in reply.sentences):
         return fallback
+    cited = {ref for s in reply.sentences for ref in s.refs}
+    covered = {topic for ref in cited for topic in relevant(question, sources[ref])}
+    if any(relevant(question, p) - covered for p in passages):
+        return fallback
     return Draft(
         message=" ".join(
             s.text.strip() + " " + " ".join(f"[{r}]" for r in s.refs) for s in reply.sentences
@@ -162,15 +167,6 @@ def _title(passage: Passage) -> str:
     return chunk.title if chunk else passage.chunk_id.split("#")[0]
 
 
-def _trusted(question: str, passage: Passage) -> bool:
-    """A known citation is useful only with the exact approved text, model and version."""
-    chunk = default_policies().by_id.get(passage.chunk_id)
-    models = set(find_skus(question))
-    return (
-        chunk is not None and chunk.passage == passage and (not models or in_scope(passage, models))
-    )
-
-
 def _wording(text: str) -> str:
     text = " ".join(words(text))
     for pattern, replacement in _EQUIVALENTS:
@@ -181,9 +177,10 @@ def _wording(text: str) -> str:
 def _grounded(sentence: _Sentence, question: str, sources: dict[str, Passage]) -> bool:
     if len(sentence.refs) != 1 or not (source := sources.get(sentence.refs[0])):
         return False
-    if find_concepts(question) and not relevant(question, source):
+    shared = relevant(question, source)
+    if find_concepts(question) and not shared:
         return False
-    if SHAPE.intersection(find_concepts(question)) - relevant(question, source):
+    if SHAPE.intersection(find_concepts(question)) - shared:
         return False
     text = sentence.text.strip()
     if text == source.content:
@@ -195,8 +192,9 @@ def _grounded(sentence: _Sentence, question: str, sources: dict[str, Passage]) -
         return True
     # Each disjunct is independently excluded. Keep the negation and the subject in full.
     prefix, _, exclusions = source.content.partition("không áp dụng cho bàn phím bị ")
-    return any(
-        claim == _wording(f"{prefix}không áp dụng cho bàn phím bị {item}")
-        for item in re.split(", | hoặc ", exclusions)
-        if item
-    )
+    for item in re.split(", | hoặc ", exclusions):
+        if not item or ("damage" in shared and normalise(item) not in normalise(question)):
+            continue
+        if claim == _wording(f"{prefix}không áp dụng cho bàn phím bị {item}"):
+            return True
+    return False
