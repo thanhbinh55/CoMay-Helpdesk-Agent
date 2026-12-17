@@ -212,6 +212,10 @@ def staff(args) -> int:
                 print(
                     f"     căn cứ {', '.join(p.policy_refs) or 'không áp dụng'} · đơn v{p.order_version}"
                 )
+            for p in app.agent.interrupted():
+                print(
+                    f"{p.request_id} · đã duyệt nhưng bị ngắt. Chạy `staff resume {p.request_id}`."
+                )
             for c in desk.cases():
                 owner = f" · {c.assigned_to}" if c.assigned_to else ""
                 print(
@@ -233,6 +237,12 @@ def staff(args) -> int:
                 at=max(args.as_of or datetime.now(LOCAL_TIME), found.session.as_of),
             )
             turn = app.agent.resume(found.session, approval)
+            print(f"[{turn.status}] Gửi khách: {turn.message}")
+        elif args.action == "resume":
+            found = next((p for p in app.agent.interrupted() if p.request_id == args.target), None)
+            if found is None:
+                raise DeskError(f"Yêu cầu {args.target} không bị ngắt giữa chừng.")
+            turn = app.agent.resume(found.session, app.shop.decision(args.target))
             print(f"[{turn.status}] Gửi khách: {turn.message}")
         elif args.action == "claim":
             print(f"{args.actor} nhận ca {desk.claim(args.target, args.actor).case_id}.")
@@ -378,7 +388,17 @@ def parser() -> argparse.ArgumentParser:
     command = add("staff", staff, "Duyệt yêu cầu và nhận ca")
     command.add_argument(
         "action",
-        choices=["list", "approve", "reject", "revise", "claim", "reply", "resolve", "brief"],
+        choices=[
+            "list",
+            "approve",
+            "reject",
+            "revise",
+            "resume",
+            "claim",
+            "reply",
+            "resolve",
+            "brief",
+        ],
     )
     command.add_argument("target", nargs="?", help="Mã yêu cầu R… hoặc mã ca H…")
     command.add_argument("text", nargs="*")

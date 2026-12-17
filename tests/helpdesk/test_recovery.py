@@ -108,3 +108,25 @@ def test_X08_recovery_checks_before_writing_again(tmp_path, session, monkeypatch
     assert [e.details["name"] for e in restored.agent.events.events if e.event == "tool"] == [
         "get_operation"
     ]
+
+
+@pytest.mark.parametrize("stage", ["turn.started", "approval.decided", "before_result"])
+def test_staff_can_find_and_finish_an_interrupted_approval(tmp_path, session, monkeypatch, stage):
+    app = app_at(tmp_path, *returns(), RECEIPT, PASS)
+    app.agent.run_turn(session, REFUND)
+    assert app.agent.interrupted() == []
+    with monkeypatch.context() as patch, pytest.raises(PowerLoss):
+        cut_at(patch, stage)
+        app.agent.resume(session, approval(session))
+    restored = app_at(tmp_path, RECEIPT, PASS)
+    (proposal,) = restored.agent.interrupted()
+    turn = restored.agent.resume(proposal.session, restored.shop.decision(proposal.request_id))
+    assert turn.status == "DONE" and restored.agent.interrupted() == []
+    assert len(restored.shop.snapshot()["operations"]) == 1
+
+
+def test_rejected_request_is_not_listed_as_interrupted(tmp_path, session):
+    app = app_at(tmp_path, *returns())
+    app.agent.run_turn(session, REFUND)
+    app.agent.resume(session, approval(session, decision="reject"))
+    assert app.agent.interrupted() == []

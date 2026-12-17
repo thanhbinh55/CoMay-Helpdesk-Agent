@@ -297,6 +297,32 @@ class HelpdeskAgent:
     def pending(self) -> list[Proposal]:
         return self.shop.pending()
 
+    def interrupted(self) -> list[Proposal]:
+        """Approved requests whose turn never finished, for example after a power cut.
+
+        Resuming one with its stored decision reads the shop first, so nothing is written twice.
+        """
+        found = []
+        for summary in self.threads.list():
+            thread = self.threads.load(summary.thread_id)
+            finished = {
+                e.turn for e in thread.of_type("turn.completed") if e.data["code"] != "crashed"
+            }
+            settled = {
+                e.data["input"]
+                for e in thread.of_type("turn.started")
+                if e.data["kind"] == "resume" and e.turn in finished
+            }
+            for event in thread.of_type("approval.asked"):
+                request_id = event.data["request"]["request_id"]
+                decision = self.shop.decision(request_id)
+                proposal = self.shop.proposal(request_id)
+                if request_id in settled or not decision or not proposal:
+                    continue
+                if decision.decision == "approve":
+                    found.append(proposal)
+        return found
+
     def steer(self, session: Session, text: str) -> bool:
         """Add a message to the turn that is running for this thread. False when none is."""
         loop = self._active.get(_key(session))
