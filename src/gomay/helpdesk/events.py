@@ -10,15 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from gomay.contracts.quality import Event
-from gomay.knowledge.safety import find_private
-
-
-def _clean(value):
-    if isinstance(value, dict):
-        return {k: _clean(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_clean(v) for v in value]
-    return "[đã lọc]" if isinstance(value, str) and find_private(value) else value
+from gomay.harness.privacy import log_id, scrub
 
 
 class EventSink:
@@ -30,12 +22,20 @@ class EventSink:
 
     def emit(self, event: Event) -> None:
         with self._lock:
+            event = event.model_copy(
+                update={
+                    **{
+                        key: log_id(value)
+                        for key, value in event.model_dump().items()
+                        if isinstance(value, str)
+                    },
+                    "details": scrub(event.details),
+                }
+            )
             if event.run_id not in self._seq:
                 self._seq[event.run_id] = self._last(event.run_id)
             self._seq[event.run_id] += 1
-            event = event.model_copy(
-                update={"seq": self._seq[event.run_id], "details": _clean(event.details)}
-            )
+            event = event.model_copy(update={"seq": self._seq[event.run_id]})
             self.events.append(event)
             if self.directory:
                 path = self._path(event.run_id) / f"{event.channel}.jsonl"
@@ -44,7 +44,7 @@ class EventSink:
                     file.write(event.model_dump_json() + "\n")
 
     def of_run(self, run_id: str) -> list[Event]:
-        return [e for e in self.events if e.run_id == run_id]
+        return [e for e in self.events if e.run_id == log_id(run_id)]
 
     def _path(self, run_id: str) -> Path:
         if not run_id or run_id.startswith(".") or any(c in run_id for c in "/\\:"):

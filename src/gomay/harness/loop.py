@@ -31,6 +31,7 @@ from .permission import (
     decide,
 )
 from .plugin import Amend, CallRecord, Plugin, Retry, RunState, Stop, StopReason
+from .privacy import redact
 from .session import LogEvent, Session, SessionError
 from .text import truncate_middle
 from .tools import PreparedCall, Tool, ToolError, ToolRegistry, ToolResult, failure
@@ -303,7 +304,7 @@ class AgentLoop:
         # The host names calls. Vendor ids may repeat between replies and would blur the audit trail.
         first = 1 + len(run.session.of_type("tool.started"))
         calls = tuple(replace(c, id=f"t{first + i}") for i, c in enumerate(reply.tool_calls))
-        reply = replace(reply, tool_calls=calls)
+        reply = replace(reply, text=redact(reply.text), tool_calls=calls)
         run.session.append(
             "assistant.message",
             content=reply.text,
@@ -363,6 +364,8 @@ class AgentLoop:
             outcome = failure(
                 "truncated_call", "Câu trả lời chạm trần độ dài. Gọi lại ngắn gọn hơn."
             )
+        elif redact(call.arguments) != call.arguments:
+            outcome = failure("private_data", "Không đưa thông tin riêng tư vào lời gọi.")
         elif not run.allow_tools:
             outcome = failure(
                 "tools_disabled", "Không được gọi công cụ nữa. Trả lời bằng dữ liệu đã có."

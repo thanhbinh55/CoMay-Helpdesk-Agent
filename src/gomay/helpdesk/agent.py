@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from gomay.contracts.agent import Session, Turn
 from gomay.contracts.knowledge import Passage
@@ -22,6 +23,7 @@ from gomay.harness.guards import Budget, LoopGuard
 from gomay.harness.loop import AgentLoop, RunResult, pending_approvals
 from gomay.harness.permission import Outcome, defer
 from gomay.harness.plugin import Plugin, RunState, Stop, StopReason
+from gomay.harness.privacy import log_id, redact
 from gomay.harness.session import Observer, SessionStore
 from gomay.harness.session import Session as Thread
 from gomay.harness.skills import SkillLibrary
@@ -227,6 +229,7 @@ class HelpdeskAgent:
     ) -> Turn:
         """Answer one customer message."""
         text, phone = take_phone(clean(message))
+        text = redact(text)
         with self._thread(session) as thread:
             case = self.desk.current(session)
             if case and case.status == "HUMAN_ACTIVE":
@@ -293,7 +296,7 @@ class HelpdeskAgent:
         """Add a message to the turn that is running for this thread. False when none is."""
         loop = self._active.get(_key(session))
         if loop:
-            loop.steer(take_phone(clean(text))[0])
+            loop.steer(redact(clean(text)))
         return loop is not None
 
     def open_thread(self, session: Session) -> Thread:
@@ -341,7 +344,7 @@ class HelpdeskAgent:
         """Record the customer's message without adding an assistant reply to the conversation."""
         thread.start_turn(text)
         thread.append("user.message", content=text, context={})
-        answer = f"Nhân viên {staff} đang hỗ trợ bạn và sẽ trả lời tin này."
+        answer = f"Nhân viên {log_id(staff)} đang hỗ trợ bạn và sẽ trả lời tin này."
         thread.append(
             "turn.completed",
             reason="needs_human",
@@ -437,7 +440,11 @@ class _Scope(Plugin):
 
 
 def _key(session: Session) -> str:
-    return f"{session.customer_id}.{session.thread_id}"
+    # A literal dot separates the two ids, so dots inside either id must be escaped.
+    return ".".join(
+        quote(log_id(value), safe="").replace(".", "%2E")
+        for value in (session.customer_id, session.thread_id)
+    )
 
 
 def _known_facts(host: Host) -> str:

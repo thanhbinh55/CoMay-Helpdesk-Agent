@@ -2,12 +2,13 @@
 
 import json
 from collections.abc import Callable, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 from gomay.harness.abort import AbortSignal
+from gomay.harness.privacy import redact, scrub
 from gomay.harness.tools import parse_arguments
 from gomay.harness.types import Message, ModelReply
 
@@ -53,7 +54,7 @@ def complete_json(
     on_reply: Callable[[ModelReply, str | None], None] = lambda reply, problem: None,
 ) -> T:
     """`on_reply` hears about every attempt, so the caller can log usage and rejected answers."""
-    messages = list(messages)
+    messages = [replace(m, content=redact(m.content), context=scrub(m.context)) for m in messages]
     wanted = schema.model_json_schema()
     shape = {"name": schema.__name__.strip("_").lower(), "strict": True, "schema": wanted}
     problem = ""
@@ -70,10 +71,11 @@ def complete_json(
         else:
             on_reply(reply, None)
             return value
+        problem = redact(problem)
         on_reply(reply, problem)
         hint = json.dumps(wanted, ensure_ascii=False)
         messages += [
-            Message("assistant", reply.text or "(trống)"),
+            Message("assistant", redact(reply.text) or "(trống)"),
             Message(
                 "user",
                 f"JSON chưa hợp lệ: {problem}. Trả lại đúng một đối tượng theo schema: {hint}",
@@ -103,7 +105,7 @@ class ModelCall:
         self.record = record
 
     def __call__(self, purpose: str, payload: dict) -> dict:
-        content = json.dumps({"purpose": purpose, **payload}, ensure_ascii=False)
+        content = json.dumps(scrub({**payload, "purpose": purpose}), ensure_ascii=False)
         try:
             reply = self.model.complete(
                 SYSTEM, [Message("user", content)], deadline=self.deadline(), signal=self.signal()

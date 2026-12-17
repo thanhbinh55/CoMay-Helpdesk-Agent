@@ -6,6 +6,7 @@ from dataclasses import asdict
 
 from gomay.contracts.agent import Step, Triage
 from gomay.harness.plugin import Plugin, RunState, Stop, StopReason
+from gomay.harness.privacy import PHONE
 from gomay.harness.session import SUMMARY_PREAMBLE, Session
 from gomay.harness.types import Message
 from gomay.knowledge.concepts import SYMPTOMS, find_concepts
@@ -17,9 +18,7 @@ from .host import Host
 from .prompts import TRIAGE
 
 ORDER_ID = re.compile(r"(?<![A-Za-z0-9])GM\s?-?\s?([0-9]{4})(?![0-9])", re.I)
-PHONE = re.compile(r"(?<!\d)(?:\+?84|0)(?:[ .-]?\d){9}(?!\d)")
 HISTORY = 6
-WRITES = frozenset({"ticket", "exchange", "refund"})
 
 
 def find_order_ids(text: str) -> list[str]:

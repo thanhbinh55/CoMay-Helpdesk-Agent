@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .privacy import scrub
 from .types import Message, ToolCall, Usage
 
 log = logging.getLogger(__name__)
@@ -183,7 +184,7 @@ class Session:
 
     def _event(self, seq: int, type: str, data: dict[str, Any]) -> LogEvent:
         now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-        return LogEvent(seq, now, self.turn, self.step, type, data)
+        return LogEvent(seq, now, self.turn, self.step, type, scrub(data))
 
     def _write(self, event: LogEvent) -> None:
         if self.path is None:
@@ -218,6 +219,7 @@ class Session:
         for number, line in enumerate(complete.splitlines()):
             try:
                 event = LogEvent(**json.loads(line))
+                event = replace(event, data=scrub(event.data))
             except (ValueError, TypeError) as error:
                 raise SessionError(f"{path.name} hỏng ở dòng {number + 1}.") from error
             known = event.type in CORE_EVENTS or event.type.startswith(PLUGIN_PREFIX)
