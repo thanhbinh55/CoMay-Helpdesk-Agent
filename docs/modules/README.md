@@ -1,6 +1,6 @@
 # Gõ Mây · 10 mô-đun
 
-[Kiến trúc tổng quan](../../README.md#kiến-trúc-ai) · [PDF có mục lục](../GoMay-Modules.pdf) · [Bản vẽ Excalidraw](../GoMay-Modules.excalidraw)
+[Kiến trúc tổng quan](../../README.md#kiến-trúc-tổng-thể) · [PDF có mục lục](../GoMay-Modules.pdf) · [Bản vẽ Excalidraw](../GoMay-Modules.excalidraw)
 
 Theo dõi một yêu cầu từ tin nhắn đầu tiên đến lúc có biên nhận. Mỗi hình dẫn đến bản đầy đủ. Bên dưới mỗi hình có mã xử lý và kiểm thử liên quan.
 

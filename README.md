@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="#chạy-sau-khi-clone">Chạy thử</a> ·
-  <a href="#kiến-trúc-ai">Kiến trúc</a> ·
+  <a href="#kiến-trúc-tổng-thể">Kiến trúc tổng thể</a> ·
   <a href="docs/modules/README.md">10 sơ đồ</a> ·
   <a href="docs/harness/operations.md">Vận hành</a> ·
   <a href="#đánh-giá">Đánh giá</a> ·
@@ -29,6 +29,20 @@
 > “Đơn GM1024 bị lỗi phím cách. Còn KB68 thì đổi giúp mình. Nếu hết, mình có được hoàn tiền không?”
 
 Gõ Mây tách yêu cầu **đổi hàng** khỏi câu hỏi về **quyền được hoàn tiền**. Agent kiểm tra đơn, tra tồn kho và tìm chính sách theo mẫu bàn phím. Nếu đủ điều kiện đổi, agent lập phiếu chờ quản lý duyệt. Nếu hết hàng, khách nhận được giải thích kèm nguồn. Nếu tra kho thất bại, agent báo rõ phần chưa xác minh được.
+
+<a id="kiến-trúc-ai"></a>
+
+## Kiến trúc tổng thể
+
+Gõ Mây dùng hai đồ thị LangGraph. [`AgentLoop`](src/gomay/harness/loop.py) chạy trong bộ nhớ, chọn bước tiếp theo sau mỗi kết quả công cụ. [`HelpdeskGraph`](src/gomay/helpdesk/graph.py) lưu checkpoint theo mã phiếu để nhân viên có thể tiếp tục xử lý sau khi ứng dụng khởi động lại.
+
+[![CLI kết nối tới AgentLoop. Agent dùng model, bộ nhớ và tra cứu chính sách. HelpdeskGraph quản lý duyệt ghi, AnswerCheck kiểm bản nháp, StaffDesk nhận bàn giao. Bộ đánh giá đọc trace và audit.](docs/architecture.png)](docs/architecture.svg)
+
+[Phóng to sơ đồ](docs/architecture.svg) · [Bản Excalidraw](GoMay-Harness.excalidraw) · [10 mô-đun và mã nguồn](docs/modules/README.md) · [PDF có mục lục](docs/GoMay-Modules.pdf)
+
+- **Hội thoại** đi từ CLI vào `AgentLoop`. Agent lấy ngữ cảnh theo khách, tra cứu cửa hàng và kiểm chứng câu trả lời trước khi gửi.
+- **Giao dịch** đi qua `HelpdeskGraph`. Người có quyền xét duyệt trước khi cửa hàng ghi. Khi chưa xác minh được kết quả hoặc bản sửa vẫn sai, `StaffDesk` chuyển ca cho nhân viên.
+- **Đánh giá** chạy riêng bằng `evals.run`. Bộ chấm đối chiếu trace, audit và trạng thái cửa hàng để so sánh hai cấu hình truy xuất.
 
 ## Chạy sau khi clone
 
@@ -73,15 +87,7 @@ uv run --locked python -m gomay demo --stock timeout
 
 </details>
 
-## Kiến trúc AI
-
-Gõ Mây dùng hai đồ thị LangGraph. [`AgentLoop`](src/gomay/harness/loop.py) chạy trong bộ nhớ, chọn bước tiếp theo sau mỗi kết quả công cụ. [`HelpdeskGraph`](src/gomay/helpdesk/graph.py) lưu checkpoint theo mã phiếu để nhân viên có thể tiếp tục xử lý sau khi ứng dụng khởi động lại.
-
-[![CLI kết nối tới AgentLoop. Agent dùng model, bộ nhớ và tra cứu chính sách. Thao tác ghi qua HelpdeskGraph trước khi đến cửa hàng SQLite.](docs/architecture.png)](docs/architecture.svg)
-
-[Phóng to sơ đồ](docs/architecture.svg) · [Bản Excalidraw](GoMay-Harness.excalidraw) · [10 mô-đun và mã nguồn](docs/modules/README.md) · [PDF có mục lục](docs/GoMay-Modules.pdf)
-
-### Công nghệ
+## Công nghệ
 
 | Thành phần | Công nghệ và vai trò |
 | --- | --- |
