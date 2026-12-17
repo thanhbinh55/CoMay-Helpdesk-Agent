@@ -224,6 +224,14 @@ class Session:
         for number, line in enumerate(complete.splitlines()):
             try:
                 event = LogEvent(**json.loads(line))
+                if (
+                    not isinstance(event.type, str)
+                    or not isinstance(event.data, dict)
+                    or not isinstance(event.ts, str)
+                    or any(type(v) is not int or v < 0 for v in (event.seq, event.turn, event.step))
+                ):
+                    raise ValueError("invalid log envelope")
+
                 event = replace(event, data=scrub(event.data))
             except (ValueError, TypeError) as error:
                 raise SessionError(f"{path.name} hỏng ở dòng {number + 1}.") from error
@@ -238,7 +246,10 @@ class Session:
                 raise SessionError(f"{path.name} không khớp mã hội thoại gốc.")
 
             session.turn, session.step = event.turn, event.step
-            session._apply(event)
+            try:
+                session._apply(event)
+            except (TypeError, ValueError, AttributeError, KeyError, IndexError) as exc:
+                raise SessionError(f"{path.name} sai dữ liệu ở dòng {number + 1}.") from exc
         if not session.events:
             raise SessionError(f"{path.name} rỗng.")
         if len(complete) != len(raw):

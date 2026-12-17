@@ -21,3 +21,20 @@ def test_copy_cannot_be_opened_as_another_customers_conversation(tmp_path):
     with pytest.raises(SessionError, match="không khớp"):
         store.load("C02.T1")
     assert [s.thread_id for s in store.list()] == ["C01.T1"]
+
+
+@pytest.mark.parametrize(
+    "change", [{"data": None}, {"type": []}, {"type": "user.message", "data": {}}, {"turn": -1}]
+)
+def test_invalid_payload_does_not_block_listing_healthy_threads(tmp_path, change):
+    import json
+
+    store = SessionStore(tmp_path)
+    for key in ("good", "bad"):
+        store.open(key).start_turn("x")
+    f = store.path("bad")
+    header, row = f.read_text().splitlines()
+    f.write_text(header + "\n" + json.dumps({**json.loads(row), **change}) + "\n")
+    with pytest.raises(SessionError):
+        store.load("bad")
+    assert [s.thread_id for s in store.list()] == ["good"]
