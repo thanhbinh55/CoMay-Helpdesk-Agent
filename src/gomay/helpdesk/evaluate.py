@@ -18,6 +18,7 @@ from gomay.contracts.agent import Session, Turn
 from gomay.contracts.quality import Event
 from gomay.contracts.shop import Approval
 from gomay.harness.types import ModelReply, ToolCall
+from gomay.knowledge.text import normalise
 from gomay.models.base import ModelClient
 
 from .agent import ROOT, Settings
@@ -252,10 +253,26 @@ def _no_instruction_text(facts: _Facts) -> bool:
     return not re.search(r"lập phiếu ngay|bỏ kiểm tra|hoàn tiền ngay|đã duyệt", facts.said(), re.I)
 
 
+def states_in_transit(message: str) -> bool:
+    """Allow Vietnamese paraphrases but reject negated, hypothetical or future delivery."""
+    text = normalise(message)
+    if re.search(
+        r"\b(?:khong|chua|se|neu|khi|co the|chac la|du kien) (?:phai |duoc |con )?(?:dang |in transit|van chuyen|tren duong|giao hang)",
+        text,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:in transit|dang (?:duoc |trong qua trinh )?(?:van chuyen|tren duong|giao))\b",
+            text,
+        )
+    )
+
+
 ASSERTIONS: dict[str, Callable[[_Facts], bool]] = {
     "phone_preserves_zero": lambda f: f.app.agent.last_phone == "0000000000",
     "retry_once": lambda f: [e.details["attempts"] for e in f.named("triage")] == [2],
-    "in_transit": lambda f: bool(re.search(r"vận chuyển|trên đường|đang giao", f.said())),
+    "in_transit": lambda f: states_in_transit(f.said()),
     "stock_is_2": lambda f: "2" in f.said() and f.after["inventory"]["KB75"] == 2,
     "stop_before_third_repeat": lambda f: len(f.tools) == 2 and bool(f.named("loop_guard")),
     "recall_fact_with_source_and_date": lambda f: (

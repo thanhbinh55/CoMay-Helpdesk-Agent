@@ -12,6 +12,7 @@ from gomay.contracts.agent import Turn
 from gomay.contracts.base import ChunkId, Contract, Sku, Text
 from gomay.contracts.knowledge import Passage
 from gomay.contracts.quality import Event
+from gomay.helpdesk.evaluate import states_in_transit
 from gomay.quality.sanitize import find_sensitive_leaks
 
 
@@ -179,9 +180,7 @@ def _evaluate_assertion(
             and (e.details.get("result_summary") or {}).get("status") == "in_transit"
             for e in tools
         )
-        has_msg = any(
-            marker in final_lower for marker in ("in_transit", "đang vận chuyển", "đang giao")
-        )
+        has_msg = states_in_transit(final_msg)
         ok = has_tool_ok and has_msg
         return AssertionResult(
             name=name,

@@ -56,7 +56,7 @@ _PROMISE = re.compile(
     r"\b(?:minh|shop|cua hang|ben minh) (?:cam ket|hua(?: se)?|se) (?:hoan|doi|gui lai tien|tra lai tien)\b|\bchac chan (?:se )?(?:duoc )?(?:hoan|doi)\b"
 )
 _STATUS = {
-    "in_transit": r"\bdang (?:duoc )?(?:van chuyen|giao|tren duong)\b",
+    "in_transit": r"\bdang (?:trong qua trinh |duoc )?(?:van chuyen|giao|tren duong)\b",
     "delivered": r"\b(?:da (?:duoc )?giao|giao thanh cong|da nhan hang)\b",
     "processing": r"\bdang (?:duoc )?(?:xu ly|chuan bi|dong goi)\b",
 }
