@@ -319,6 +319,9 @@ def staff(args) -> int:
         elif args.action == "reply":
             desk.reply(args.target, args.actor, " ".join(args.text))
             print("Đã gửi.")
+        elif args.action == "reconcile":
+            print("Đã đối soát biên nhận", desk.reconcile(args.target, args.actor, app.shop))
+
         elif args.action == "resolve":
             desk.resolve(args.target, args.actor)
             print("Đã đóng ca. Trợ lý tự động trả lời lại hội thoại này.")
@@ -486,6 +489,7 @@ def parser() -> argparse.ArgumentParser:
             "replies",
             "reply",
             "resolve",
+            "reconcile",
             "brief",
         ],
     )

@@ -246,6 +246,52 @@ class StaffDesk:
                 (_number(case_id), staff, text.strip()),
             )
 
+    def reconcile(self, case_id: str, staff: str, shop) -> str:
+        """Only confirm a matching ledger entry. This operation never resubmits a write."""
+        from gomay.contracts.shop import OperationArgs, OperationCall, OperationResult
+
+        from .shop.business import check_actor, staff_directory
+        from .tools import _matches
+
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            case = self._get(db, case_id)
+        if staff_directory().get(staff, {}).get("role") != "manager":
+            raise DeskError("Chỉ quản lý đối soát giao dịch.")
+        rid = case.details.get("request_id")
+        proposal = shop.proposal(rid) if rid else None
+        approval = shop.decision(rid) if proposal else None
+        if (
+            not approval
+            or approval.decision != "approve"
+            or (proposal.session.customer_id, proposal.session.thread_id)
+            != (case.customer_id, case.thread_id)
+        ):
+            raise DeskError("Thiếu đề xuất và quyết định hợp lệ của phiên.")
+        check_actor(proposal.session, proposal, approval)
+        session = proposal.session.model_copy(update={"as_of": approval.at})
+        result = shop.dispatch(
+            session,
+            OperationCall(call_id=f"reconcile-{case_id}-{rid}", args=OperationArgs(request_id=rid)),
+        )
+        if (
+            not isinstance(result, OperationResult)
+            or len(result.data) != 1
+            or not _matches(result.data[0], proposal)
+        ):
+            raise DeskError("Chưa xác minh được biên nhận. Vẫn khóa thao tác ghi.")
+        record = result.data[0].record_id
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            details = self._get(db, case_id).details
+            if details.pop("request_id", None) != rid:
+                raise DeskError("Trạng thái phiếu đã thay đổi.")
+            details["reconciled"] = {"request_id": rid, "record_id": record, "actor": staff}
+            db.execute(
+                "UPDATE cases SET details=? WHERE id=?", (json.dumps(details), _number(case_id))
+            )
+        return record
+
     def resolve(self, case_id: str, staff: str) -> Case:
         with self._write() as db:
             self._owned(db, case_id, staff)
