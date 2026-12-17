@@ -9,16 +9,14 @@ import datetime as dt
 import re
 from collections.abc import Callable, Iterable
 
-from pydantic import ValidationError
-
 from gomay.contracts.quality import Claim, Draft, Failure, Verdict
 from gomay.contracts.shop import OperationResult, OrderResult, StockResult, WriteResult
 from gomay.harness.plugin import Plugin, Retry, RunState, Stop, StopReason
-from gomay.knowledge.answer import Sentence, grounded
 from gomay.knowledge.concepts import find_concepts
 from gomay.knowledge.safety import TOOL_NAMES
 from gomay.knowledge.text import normalise
 
+from .grounding import grounded
 from .host import Host
 from .tools import return_check
 
@@ -63,8 +61,6 @@ _POLICY = frozenset({"warranty", "refund", "exchange", "duration", "damage", "de
 
 
 _ELIGIBLE = re.compile(r"\b(?:du dieu kien (?:doi|hoan|de)|van (?:doi|hoan) duoc)\b")
-# A reviewer reads every cited answer as well, so wording may be freer than in the offline path.
-MAX_NEW_WORDS = 6
 
 
 def describe_facts(host: Host, orders, stocks, receipts) -> str:
@@ -138,18 +134,9 @@ def check_answer(host: Host, text: str, question: str, context: str = "") -> lis
         if unknown:
             fail("citation", "mã nguồn đã được tra trong hội thoại này", ", ".join(unknown))
         elif refs and len(refs) <= 2 and claim:
-            try:
-                supported = grounded(
-                    Sentence(text=claim, refs=refs),
-                    question,
-                    host.passages,
-                    facts=data,
-                    new_words=MAX_NEW_WORDS,
-                )
-            except ValidationError:
-                supported = False
-            if not supported:
-                expected = " ".join(host.passages[r].content for r in refs)
+            cited = [host.passages[r] for r in refs]
+            if not grounded(claim, cited, question, data):
+                expected = " ".join(p.content for p in cited)
                 fail("grounding", f"chỉ nói điều có trong nguồn: {expected}", claim)
         elif not refs and _DURATION.search(claim) and set(find_concepts(claim)) & _POLICY:
             delivered = any(o.delivered_at for o in orders) and "đã giao" in claim.lower()

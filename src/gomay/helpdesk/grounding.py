@@ -1,0 +1,63 @@
+"""Does a sentence follow from the passages it cites, plus data the tools verified this turn?
+
+`knowledge.answer` accepts little beyond the source's own wording, because nothing reads its drafts
+afterwards. Here a reviewer follows, and answers mix policy with order data, so this check is about
+what must never slip through: numbers, models, topics and invented procedure.
+"""
+
+import re
+
+from gomay.contracts.knowledge import Passage
+from gomay.knowledge.concepts import SYMPTOMS, find_concepts
+from gomay.knowledge.research import SHAPE, covers
+from gomay.knowledge.safety import find_private
+from gomay.knowledge.text import find_skus, words
+
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+_SPELLED = {
+    "một": "1",
+    "hai": "2",
+    "ba": "3",
+    "bốn": "4",
+    "năm": "5",
+    "sáu": "6",
+    "bảy": "7",
+    "mười hai": "12",
+    "ba mươi": "30",
+}
+_SPELLED_NUMBER = re.compile(
+    rf"\b({'|'.join(sorted(_SPELLED, key=len, reverse=True))}) (?=(?:ngày|tuần|tháng|giờ|lần|đồng|triệu)\b)",
+    re.I,
+)
+# Words a fluent reply may add on its own. Anything else must come from the evidence or the question.
+_GLUE = frozenset(
+    "ạ bạn bị bởi các cách cần chỉ cho có của cũng do dạ để đến đó được đúng hãy hoặc hơn khách khi "
+    "không là lại mà mình mỗi một nên nếu ngoài nhé nhiên như nhưng những nữa phải qua ra rằng rất rồi "
+    "sau sẽ shop tại theo thể thì trên trong trước từ tuy và vâng vẫn vào về vì với việc vòng xem áp "
+    "dụng trường hợp điều kiện này kể cả".split()
+)
+MAX_NEW_WORDS = 6
+
+
+def numbers(text: str) -> set[str]:
+    text = _SPELLED_NUMBER.sub(lambda m: f"{_SPELLED[m[1].casefold()]} ", text)
+    return {n.replace(".", "").replace(",", "") for n in _NUMBER.findall(text)}
+
+
+def grounded(claim: str, sources: list[Passage], question: str, facts: str) -> bool:
+    evidence = " ".join([*(p.content for p in sources), facts])
+    if find_private(claim):
+        return False
+    # Numbers come from evidence only. Repeating the customer's "30 ngày" would confirm it.
+    if not numbers(claim) <= numbers(evidence):
+        return False
+    if not set(find_skus(claim)) <= {*find_skus(evidence), *find_skus(question)}:
+        return False
+    # Quoting the 7-day return window as a warranty rule has the right number and the wrong topic.
+    # A fault the customer described is background and needs no source of its own.
+    cited = {c for p in sources for c in covers(p)}
+    background = {*find_concepts(facts), *find_concepts(question, SYMPTOMS)}
+    if set(find_concepts(claim)) - SHAPE - cited - background:
+        return False
+    new = set(words(claim)) - set(words(evidence)) - set(words(question)) - _GLUE
+    return len(new) <= MAX_NEW_WORDS

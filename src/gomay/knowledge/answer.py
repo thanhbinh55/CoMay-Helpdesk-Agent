@@ -7,70 +7,74 @@ gate. These checks only avoid sending it a draft that is bound to fail.
 
 import re
 
-from pydantic import Field, ValidationError
+from pydantic import Field, StrictBool, ValidationError
 
 from gomay.contracts.base import ChunkId, Contract, Text
 from gomay.contracts.knowledge import Passage
 from gomay.contracts.quality import Claim, Draft
 
-from .concepts import SYMPTOMS, find_concepts
+from .concepts import find_concepts
 from .research import (
     SHAPE,
     Assessment,
     ModelCall,
     Research,
     Search,
-    covers,
+    outside_policy,
+    relevant,
     research,
-    rewrite,
+    retry,
+    search_once,
     topics,
+    trusted,
 )
 from .retrieval import default_policies
-from .safety import find_instruction, find_private
-from .text import find_skus, normalise, words
+from .text import normalise, words
 
 NOT_FOUND = "Mình chưa tìm thấy thông tin này trong tài liệu của cửa hàng nên chưa thể khẳng định."
 
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
-_SPELLED = {"một": "1", "hai": "2", "ba": "3", "bốn": "4", "năm": "5", "sáu": "6", "bảy": "7"}
-_SPELLED_NUMBER = re.compile(
-    rf"\b({'|'.join(_SPELLED)}) (?=(?:ngày|tuần|tháng|giờ|lần|đồng|triệu|nghìn)\b)", re.I
+# Compare claims in order. A bag of words loses "before", "after" and which condition
+# a negation modifies. Only these interchangeable forms may differ from the cited text.
+_EQUIVALENTS = (
+    (r"^(?:dạ |vâng )+", ""),
+    (r"(?: nhé| ạ| nha)+$", ""),
+    (r"\bshop\b", "cửa hàng"),
+    (r"\btrong vòng\b", "trong"),
+    (r"\bkể từ (?:khi|lúc)\b", "từ lúc"),
+    (r"\bkể từ ngày\b", "từ ngày"),
+    (r"\bđổi (?:trả|hàng)\b", "đổi"),
+    (r"^bạn (?:cần|phải) gửi yêu cầu đổi\b", "yêu cầu được gửi"),
+    (r"^yêu cầu đổi (?:cần |phải )?được gửi\b", "yêu cầu được gửi"),
+    (r"\bcửa hàng cần\b", "cửa hàng phải"),
+    (r"\bdự kiến (?:là|từ)\b", "dự kiến"),
+    (r"\bmười hai tháng\b", "12 tháng"),
+    (r"\bbảy ngày\b", "7 ngày"),
+    (r"\bhai đến bốn ngày\b", "2 đến 4 ngày"),
 )
-# A sentence about this customer's own order needs the order tool, which a policy answer never calls.
-_THIS_ORDER = re.compile(
-    r"\b(?:don|yeu cau|san pham|ban phim)(?: \w+){0,3} cua ban(?: \w+){0,2} "
-    r"(?:dang|da|van|duoc|du|con|chua|se|bi)\b|\bban (?:(?:van|con|da|dang) )+(?:kip|du|duoc|trong)\b"
-)
-# Words a fluent reply may add on its own. Anything else must come from the source or the question.
-_GLUE = frozenset(
-    "ạ bạn bị bởi các cách cần chỉ cho có của cũng do dạ để đến đó được đúng hãy hoặc hơn khách khi "
-    "không là lại mà mình mỗi một nên nếu ngoài nhé nhiên như nhưng những nữa phải qua ra rằng rất rồi "
-    "sau sẽ shop tại theo thể thì trên trong trước từ tuy và vâng vẫn vào về vì với việc vòng xem áp "
-    "dụng trường hợp điều kiện này kể cả".split()
-)
-MAX_NEW_WORDS = 2
 
 
-class Sentence(Contract):
+class _Sentence(Contract):
     text: Text = Field(max_length=300)
     refs: list[ChunkId] = Field(min_length=1, max_length=2)
 
 
 class _Answer(Contract):
-    supported: bool
-    sentences: list[Sentence] = Field(max_length=3)
+    supported: StrictBool
+    sentences: list[_Sentence] = Field(max_length=3)
 
 
 def select(question: str, passages: list[Passage], limit: int = 2) -> list[Passage]:
     """The best passage on topic, plus the next one only when it covers a topic the first leaves open."""
-    wanted = set(topics(question))
+    pending = set(topics(question)) | SHAPE.intersection(find_concepts(question))
+    offers = [(p, relevant(question, p)) for p in passages]
     chosen: list[Passage] = []
-    for passage in passages:
-        open_topics = wanted - {c for p in chosen for c in covers(p)}
-        if covers(passage) & open_topics:
-            chosen.append(passage)
-        if len(chosen) == limit:
+    while offers and pending and len(chosen) < limit:
+        best, covered = max(offers, key=lambda pair: len(pair[1] & pending))
+        adds = covered & pending
+        if not adds or (pending & SHAPE and not adds & SHAPE):
             break
+        chosen.append(best)
+        pending -= adds
     return chosen
 
 
@@ -93,16 +97,16 @@ def answer(
     if model_call is None:
         found = research(search, question, sku)
         return quote_answer(question, found.passages), found
-    passages = search(question, sku)
-    draft = write_answer(question, passages, model_call)
-    if draft.claims:
-        return draft, Research(passages, [question], Assessment(True, ()))
-    query = rewrite(question, sku, (), model_call)
-    if not query or normalise(query) == normalise(question):
-        return draft, Research(passages, [question], Assessment(False, ()))
-    passages = search(query, sku)
-    draft = write_answer(question, passages, model_call)
-    return draft, Research(passages, [question, query], Assessment(bool(draft.claims), ()))
+    found = search_once(search, question, sku)
+    draft = write_answer(question, found.passages, model_call)
+    if not draft.claims or found.assessment.missing:
+        found = retry(search, found, sku, model_call)
+        if found.rewritten:
+            draft = write_answer(question, found.passages, model_call)
+    missing = found.assessment.missing
+    return draft, Research(
+        found.passages, found.queries, Assessment(bool(draft.claims) and not missing, missing)
+    )
 
 
 def write_answer(question: str, passages: list[Passage], model_call: ModelCall) -> Draft:
@@ -110,8 +114,9 @@ def write_answer(question: str, passages: list[Passage], model_call: ModelCall) 
 
     The model is also the judge of relevance: `supported: false` means no passage answers the question.
     """
+    passages = [p for p in passages if trusted(question, p)]
     fallback = quote_answer(question, passages)
-    if not passages:
+    if not passages or outside_policy(question):
         return fallback
     payload = {
         "task": "Trả lời khách hàng bằng tiếng Việt, xưng mình, gọi bạn, chỉ dựa vào các đoạn tài liệu.",
@@ -119,7 +124,7 @@ def write_answer(question: str, passages: list[Passage], model_call: ModelCall) 
             "Đặt supported=false và sentences=[] khi không đoạn nào trả lời đúng điều khách hỏi. Các trường hợp "
             "như vậy: hàng không phải bàn phím, cửa hàng khác, chuyện phiếm, tình trạng một đơn cụ thể, số "
             "lượng tồn kho, giá bán, phí giao hàng, địa chỉ cửa hàng.",
-            "Tối đa 3 câu ngắn. Câu đầu trả lời thẳng điều khách hỏi.",
+            "Tối đa 3 câu ngắn. Mỗi câu dựa trên một đoạn và giữ sát lời văn nguồn.",
             "Mỗi câu ghi `refs` là id đoạn chứng minh câu đó. Không viết mã nguồn trong `text`.",
             "Giữ nguyên con số, điều kiện và từ phủ định của tài liệu. Không thêm quy trình hay thông tin khác.",
             "Mỗi đoạn chỉ nói về chủ đề ghi ở `topic`. Không áp dụng thời hạn đổi trả cho bảo hành.",
@@ -142,7 +147,11 @@ def write_answer(question: str, passages: list[Passage], model_call: ModelCall) 
     if not reply.supported or not reply.sentences:
         return Draft(message=NOT_FOUND, claims=[], call_ids=[])
     sources = {p.chunk_id: p for p in passages}
-    if not all(grounded(s, question, sources) for s in reply.sentences):
+    if not all(_grounded(s, question, sources) for s in reply.sentences):
+        return fallback
+    cited = {ref for s in reply.sentences for ref in s.refs}
+    covered = {topic for ref in cited for topic in relevant(question, sources[ref])}
+    if any(relevant(question, p) - covered for p in passages):
         return fallback
     return Draft(
         message=" ".join(
@@ -158,40 +167,34 @@ def _title(passage: Passage) -> str:
     return chunk.title if chunk else passage.chunk_id.split("#")[0]
 
 
-def _numbers(text: str) -> set[str]:
-    text = _SPELLED_NUMBER.sub(lambda m: f"{_SPELLED[m[1].casefold()]} ", text)
-    return {n.replace(".", "").replace(",", "") for n in _NUMBER.findall(text)}
+def _wording(text: str) -> str:
+    text = " ".join(words(text))
+    for pattern, replacement in _EQUIVALENTS:
+        text = re.sub(pattern, replacement, text)
+    return text
 
 
-def grounded(
-    sentence: Sentence,
-    question: str,
-    sources: dict[str, Passage],
-    *,
-    facts: str = "",
-    new_words: int = MAX_NEW_WORDS,
-) -> bool:
-    """Does the sentence follow from the passages it cites?
-
-    `facts` is verified tool data in words. With it, a sentence may also speak about this customer's order.
-    """
-    if not set(sentence.refs) <= sources.keys() or "[" in sentence.text:
+def _grounded(sentence: _Sentence, question: str, sources: dict[str, Passage]) -> bool:
+    if len(sentence.refs) != 1 or not (source := sources.get(sentence.refs[0])):
         return False
-    evidence = " ".join([*(sources[r].content for r in sentence.refs), facts])
-    if find_private(sentence.text) or (not facts and find_instruction(sentence.text)):
+    shared = relevant(question, source)
+    if find_concepts(question) and not shared:
         return False
-    # Numbers must come from the source. Repeating the customer's "30 ngày" would confirm it.
-    if not _numbers(sentence.text) <= _numbers(evidence):
+    if SHAPE.intersection(find_concepts(question)) - shared:
         return False
-    if not set(find_skus(sentence.text)) <= {*find_skus(evidence), *find_skus(question)}:
+    text = sentence.text.strip()
+    if text == source.content:
+        return True
+    if not text or re.search(r"[^\w\s,!.]|[.!]\s*\S", text):
         return False
-    if not facts and _THIS_ORDER.search(normalise(sentence.text)):
-        return False
-    # Quoting the 7-day return window as a warranty rule has the right number and the wrong topic.
-    cited = {c for r in sentence.refs for c in covers(sources[r])}
-    # A fault the customer described is background and needs no source of its own.
-    background = {*find_concepts(facts), *find_concepts(question, SYMPTOMS)}
-    if set(find_concepts(sentence.text)) - SHAPE - cited - background:
-        return False
-    new = set(words(sentence.text)) - set(words(evidence)) - set(words(question)) - _GLUE
-    return len(new) <= new_words
+    claim = _wording(text)
+    if claim == _wording(source.content):
+        return True
+    # Each disjunct is independently excluded. Keep the negation and the subject in full.
+    prefix, _, exclusions = source.content.partition("không áp dụng cho bàn phím bị ")
+    for item in re.split(", | hoặc ", exclusions):
+        if not item or ("damage" in shared and normalise(item) not in normalise(question)):
+            continue
+        if claim == _wording(f"{prefix}không áp dụng cho bàn phím bị {item}"):
+            return True
+    return False

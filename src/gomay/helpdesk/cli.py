@@ -13,6 +13,7 @@ from gomay.contracts.agent import Session
 from gomay.contracts.shop import Approval
 from gomay.harness.abort import AbortSignal
 from gomay.harness.session import LogEvent, SessionError
+from gomay.knowledge.answer import answer
 from gomay.knowledge.memory import describe
 from gomay.knowledge.retrieval import Policies
 from gomay.models.base import ModelError
@@ -23,6 +24,7 @@ from .agent import ROOT
 from .app import HOME, LOCAL_TIME, App, build_app
 from .brief import write_brief
 from .desk import DeskError
+from .shop.business import Refused
 
 STAFF = ROOT / "data/helpdesk/staff.json"
 DIM, BOLD, RESET = ("\033[2m", "\033[1m", "\033[0m") if sys.stdout.isatty() else ("", "", "")
@@ -30,6 +32,12 @@ HELP = """/memory  xem điều shop đã nhớ     /forget KHÓA  xóa một s�
 /undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
 /help    xem lệnh                  /quit    thoát
 Nhắn thêm trong lúc trợ lý đang trả lời thì trợ lý đọc luôn. Ctrl-C dừng câu đang trả lời."""
+
+
+REFUSED = {
+    "FORBIDDEN": "Không được phép: đổi và hoàn hàng cần quản lý duyệt, và quyết định phải khớp yêu cầu gốc.",
+    "STALE_APPROVAL": "Yêu cầu này đã có quyết định, đã hủy hoặc không còn hiệu lực.",
+}
 
 
 def narrate(event: LogEvent) -> str | None:
@@ -118,7 +126,7 @@ def chat(args) -> int:
     def session() -> Session:
         return app.session(args.customer, thread, args.as_of)
 
-    def answer(text: str) -> None:
+    def respond(text: str) -> None:
         try:
             turn = app.agent.run_turn(session(), text, signal=signal)
             print(f"\n{BOLD}Shop:{RESET} {turn.message}\n{DIM}[{turn.status}]{RESET}")
@@ -154,7 +162,7 @@ def chat(args) -> int:
                 _command(app, session(), text)
                 continue
             signal = AbortSignal()
-            worker = threading.Thread(target=answer, args=(text,), daemon=True)
+            worker = threading.Thread(target=respond, args=(text,), daemon=True)
             worker.start()
     finally:
         app.close()
@@ -276,7 +284,9 @@ def _print_trace(events: list[LogEvent]) -> None:
 
 def search(args) -> int:
     policies = Policies(variant=args.variant)
-    for passage in policies.search_policy(args.query, args.sku):
+    draft, found = answer(policies.search_policy, args.query, args.sku)
+    print(f"{draft.message}\n")
+    for passage in found.passages:
         chunk = policies.open(passage.chunk_id)
         print(
             f"[{passage.chunk_id}] {passage.content}\n{DIM}    data/policies/{chunk.source}{RESET}"
@@ -390,6 +400,9 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     try:
         return args.run(args)
+    except Refused as error:
+        print(REFUSED.get(str(error), str(error)), file=sys.stderr)
+        return 2
     except (ConfigError, DeskError, SessionError, ModelError, ValueError) as error:
         print(error, file=sys.stderr)
         return 2
