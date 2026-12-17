@@ -1,12 +1,14 @@
 """Command line for customers, staff and developers: `uv run python -m gomay.helpdesk --help`."""
 
 import argparse
-import json
+import hmac
 import logging
+import os
 import sys
 import threading
 import uuid
 from datetime import datetime
+from getpass import getpass
 from pathlib import Path
 
 from gomay.contracts.agent import Session
@@ -18,16 +20,16 @@ from gomay.knowledge.compare import compare, load_rag, render
 from gomay.knowledge.memory import describe
 from gomay.knowledge.retrieval import Policies
 from gomay.models.base import ModelError
-from gomay.models.config import ConfigError, model_from_env
+from gomay.models.config import ConfigError, load_env, model_from_env
 from gomay.models.structured import ModelCall
 
-from .agent import ROOT
+from .agent import Settings
 from .app import HOME, LOCAL_TIME, App, build_app
 from .brief import write_brief
 from .desk import DeskError
-from .shop.business import Refused
+from .offline import OfflineModel
+from .shop.business import Refused, staff_directory
 
-STAFF = ROOT / "data/helpdesk/staff.json"
 DIM, BOLD, RESET = ("\033[2m", "\033[1m", "\033[0m") if sys.stdout.isatty() else ("", "", "")
 HELP = """/memory  xem điều shop đã nhớ     /forget KHÓA  xóa một sở thích
 /undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
@@ -45,6 +47,12 @@ def narrate(event: LogEvent) -> str | None:
     """One short line per step, for people who want to watch the agent work."""
     data = event.data
     match event.type:
+        case "step.started":
+            return f"bước {event.step} · chọn hành động"
+        case "assistant.message" if data.get("finish_reason") != "harness":
+            return "model · gọi công cụ" if data.get("tool_calls") else "model · soạn nháp"
+        case "plugin.review":
+            return "reviewer · đã kiểm" if data.get("ok") else "reviewer · bỏ qua"
         case "plugin.triage":
             steps = ", ".join(
                 s["op"] if s["when"] == "always" else f"{s['op']} nếu {s['when']}"
@@ -59,12 +67,12 @@ def narrate(event: LogEvent) -> str | None:
             payload = data["payload"]
             refs = [p["chunk_id"] for p in payload.get("passages", [])]
             outcome = "đạt" if payload["ok"] else f"lỗi {payload['error']}"
+            if payload.get("status") == "waiting_approval":
+                outcome = "đề xuất, chưa ghi"
             extra = f" {', '.join(refs)}" if refs else ""
-            return (
-                f"{data['name']}({data['signature']}) → {outcome}{extra} · {data['duration_ms']} ms"
-            )
+            return f"{data['name']} → {outcome}{extra} · {data['duration_ms']} ms"
         case "approval.asked":
-            return f"chờ duyệt {data['request']['request_id']}: {data['request']['summary']}"
+            return f"chờ duyệt {data['request']['request_id']}"
         case "approval.decided":
             return f"quyết định {data['request_id']}: {data['outcome']} bởi {data['actor']}"
         case "plugin.verdict":
@@ -85,7 +93,7 @@ def narrate(event: LogEvent) -> str | None:
 
 def show_step(event: LogEvent) -> None:
     if line := narrate(event):
-        print(f"{DIM}  · {line}{RESET}")
+        print(f"{DIM}  · {line}{RESET}", file=sys.stderr, flush=True)
 
 
 def _time(text: str) -> datetime:
@@ -95,8 +103,9 @@ def _time(text: str) -> datetime:
 
 def _app(args, *, watch: bool = False) -> App:
     return build_app(
-        model_from_env(),
+        OfflineModel() if args.offline else model_from_env(),
         home=args.home,
+        settings=Settings(review=not args.offline),
         variant=args.variant,
         use_mcp=args.mcp,
         observers=[show_step] if watch else [],
@@ -111,13 +120,18 @@ def ask(args) -> int:
     try:
         session = app.session(args.customer, args.thread or f"T{uuid.uuid4().hex[:6]}", args.as_of)
         turn = app.graph.run_turn(session, args.message)
-        print(f"{turn.message}\n{DIM}[{turn.status}]{RESET}")
+        if args.command == "chat":
+            print(turn.model_dump_json(indent=2))
+        else:
+            print(f"{turn.message}\n{DIM}[{turn.status}]{RESET}")
     finally:
         app.close()
     return 0
 
 
 def chat(args) -> int:
+    if args.message is not None:
+        return ask(args)
     app = _app(args, watch=args.steps)
     thread = args.thread or f"T{datetime.now():%m%d%H%M%S}"
     print(f"{BOLD}Gõ Mây{RESET} · khách {args.customer} · hội thoại {thread} · /help để xem lệnh")
@@ -191,7 +205,7 @@ def _command(app: App, session: Session, text: str) -> None:
 
 
 def _person(code: str) -> dict:
-    people = json.loads(STAFF.read_text(encoding="utf-8"))
+    people = staff_directory()
     if code not in people:
         raise DeskError(f"Không có nhân viên {code}.")
     return people[code]
@@ -200,11 +214,26 @@ def _person(code: str) -> dict:
 def staff(args) -> int:
     """Roles come from the staff list. A flag cannot turn staff into a manager."""
     person = _person(args.actor)
+    load_env()
+    # Role tokens from the original A CLI belong to S01 and M01 only.
+    name = {"M01": "MANAGER", "S01": "STAFF"}.get(args.actor, args.actor)
+    token = os.getenv(f"GOMAY_{name}_TOKEN")
+    if not token:
+        raise DeskError(f"Chưa đặt GOMAY_{name}_TOKEN cho nhân viên {args.actor}.")
+    try:
+        supplied = getpass("Mật khẩu nhân viên > ")
+    except (EOFError, KeyboardInterrupt):
+        raise DeskError("Đã dừng xác thực nhân viên.") from None
+    if not hmac.compare_digest(token.encode(), supplied.encode()):
+        raise DeskError("Xác thực nhân viên thất bại.")
     app = _app(args, watch=args.steps)
     desk = app.agent.desk
     try:
         if args.action == "list":
+            interrupted = app.graph.interrupted()
             for p in app.agent.pending():
+                if p.request_id in interrupted:
+                    continue
                 call = p.write.args.model_dump(exclude_none=True)
                 print(
                     f"{p.request_id} · {p.session.customer_id}/{p.session.thread_id} · {p.write.name} {call}"
@@ -212,9 +241,9 @@ def staff(args) -> int:
                 print(
                     f"     căn cứ {', '.join(p.policy_refs) or 'không áp dụng'} · đơn v{p.order_version}"
                 )
-            for p in app.agent.interrupted():
+            for p, decision in interrupted.values():
                 print(
-                    f"{p.request_id} · đã duyệt nhưng bị ngắt. Chạy `staff resume {p.request_id}`."
+                    f"{p.request_id} · xử lý bị ngắt. Chạy `staff resume {p.request_id} --actor {decision.actor_id}`."
                 )
             for c in desk.cases():
                 owner = f" · {c.assigned_to}" if c.assigned_to else ""
@@ -239,10 +268,13 @@ def staff(args) -> int:
             turn = app.graph.resume(found.session, approval)
             print(f"[{turn.status}] Gửi khách: {turn.message}")
         elif args.action == "resume":
-            found = next((p for p in app.agent.interrupted() if p.request_id == args.target), None)
-            if found is None:
+            interrupted = app.graph.interrupted().get(args.target)
+            if interrupted is None:
                 raise DeskError(f"Yêu cầu {args.target} không bị ngắt giữa chừng.")
-            turn = app.graph.resume(found.session, app.shop.decision(args.target))
+            found, decision = interrupted
+            if decision.actor_id != args.actor or decision.role != person["role"]:
+                raise DeskError("Cần đúng nhân viên đã gửi quyết định.")
+            turn = app.graph.resume(found.session, decision)
             print(f"[{turn.status}] Gửi khách: {turn.message}")
         elif args.action == "claim":
             print(f"{args.actor} nhận ca {desk.claim(args.target, args.actor).case_id}.")
@@ -360,17 +392,21 @@ def seed(args) -> int:
     from .shop.store import ShopStore
 
     store = ShopStore(args.home / "shop.db")
-    store.reset_fixture("demo", None)
     data = store.snapshot()
     print(
-        f"Đã đặt lại {len(data['orders'])} đơn và {len(data['inventory'])} mã hàng trong {args.home}."
+        f"Đã chuẩn bị {len(data['orders'])} đơn và {len(data['inventory'])} mã hàng trong {args.home}."
     )
     return 0
 
 
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog="gomay.helpdesk", description="Trợ lý cửa hàng Gõ Mây")
-    root.add_argument("--home", type=Path, default=HOME, help="Thư mục dữ liệu chạy")
+    root = argparse.ArgumentParser(prog="gomay", description="Trợ lý cửa hàng Gõ Mây")
+    root.add_argument(
+        "--home",
+        type=Path,
+        default=Path(os.getenv("GOMAY_STATE_DIR") or HOME),
+        help="Thư mục dữ liệu chạy",
+    )
     root.add_argument("--variant", choices=["base", "rerank"], default="rerank")
     root.add_argument("--mcp", action="store_true", help="Gọi cửa hàng qua MCP")
     root.add_argument("--as-of", type=_time, help="Giờ giả lập, ví dụ 2026-12-17T09:00")
@@ -384,13 +420,18 @@ def parser() -> argparse.ArgumentParser:
     for name, run, text in (("chat", chat, "Trò chuyện nhiều lượt"), ("ask", ask, "Hỏi một câu")):
         command = add(name, run, text)
         command.add_argument("--customer", default="C01")
-        command.add_argument("--thread")
+        command.add_argument("--thread", default="T1" if name == "chat" else None)
+        command.add_argument("--offline", action="store_true", help="Dùng model mẫu cục bộ")
+        if name == "chat":
+            command.add_argument("--message", help="Trả một lượt dưới dạng JSON rồi thoát")
         command.add_argument("--steps", action="store_true", help="Hiện từng bước xử lý")
         if name == "ask":
             command.add_argument("message")
     command = add("staff", staff, "Duyệt yêu cầu và nhận ca")
     command.add_argument(
         "action",
+        nargs="?",
+        default="list",
         choices=[
             "list",
             "approve",
@@ -409,6 +450,7 @@ def parser() -> argparse.ArgumentParser:
         "--actor", required=True, help="Mã nhân viên trong data/helpdesk/staff.json"
     )
     command.add_argument("--steps", action="store_true")
+    command.add_argument("--offline", action="store_true")
     add("sessions", sessions, "Liệt kê hội thoại")
     add("trace", trace, "Xem lại từng bước").add_argument("thread_file", help="Ví dụ C01.T1")
     command = add("search", search, "Tìm trong tài liệu, không cần model")
@@ -422,7 +464,9 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--trials", type=int, default=3)
     command.add_argument("--jobs", type=int, default=3)
     command.add_argument("--out", type=Path, help="Lưu trace và audit vào thư mục này")
-    add("seed", seed, "Đặt lại dữ liệu cửa hàng giả lập")
+    add("seed", seed, "Khởi tạo cửa hàng giả lập").add_argument(
+        "--profile", choices=["demo"], default="demo"
+    )
     add("expand", expand, "Sinh lại các cách hỏi sau khi sửa tài liệu")
     return root
 

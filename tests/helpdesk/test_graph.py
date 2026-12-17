@@ -13,7 +13,7 @@ DONE = [say("Đã hoàn 890.000 đ cho đơn GM1024, mã GD24."), PASS]
 
 def place(app, session):
     """Nodes that run next for this thread."""
-    return app.graph.graph.get_state(app.graph._config(session)).next
+    return app.graph.graph.get_state(app.graph._config(session, "R24")).next
 
 
 def written(app):

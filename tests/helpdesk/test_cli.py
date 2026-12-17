@@ -12,6 +12,11 @@ AS_OF = ["--as-of", "2026-12-17T09:00"]
 
 @pytest.fixture
 def run(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GOMAY_MANAGER_TOKEN", "local-test")
+    monkeypatch.setenv("GOMAY_STAFF_TOKEN", "local-test")
+    monkeypatch.setattr(cli, "load_env", lambda: None)
+    monkeypatch.setattr(cli, "getpass", lambda _: "local-test")
+
     def command(*args, script=()):
         monkeypatch.setattr(cli, "model_from_env", lambda: ScriptedModel(list(script)))
         code = cli.main(["--home", str(tmp_path), *AS_OF, *args])

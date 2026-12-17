@@ -54,6 +54,7 @@ class Host:
     emit: Callable[[Event], None]
     triage: Triage | None = None
     phone: str | None = None  # Read by code, never logged and never sent to a model.
+    refund_inquiry: tuple[str, str] | None = None
     recovering: bool = False
     evidence: list[ToolResult] = field(default_factory=list)
     receipts: list[Receipt] = field(default_factory=list)  # Verified in this turn.

@@ -1,7 +1,9 @@
 """Shop invariants. Every decision and write runs under the store's write lock."""
 
+import json
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 
 from gomay.contracts.agent import Session
 from gomay.contracts.shop import (
@@ -21,6 +23,12 @@ from gomay.knowledge import safety
 from gomay.knowledge.rules import RETURN_RULES
 
 from .store import order_data
+
+STAFF_FILE = Path(__file__).resolve().parents[4] / "data/helpdesk/staff.json"
+
+
+def staff_directory() -> dict:
+    return json.loads(STAFF_FILE.read_text(encoding="utf-8"))
 
 
 class Refused(ValueError):
@@ -66,7 +74,7 @@ def operation(db: sqlite3.Connection, session: Session, request_id: str) -> Rece
     return Receipt.model_validate_json(row[0]) if row else None
 
 
-def _check_actor(session: Session, plan: Proposal, approval: Approval) -> None:
+def check_actor(session: Session, plan: Proposal, approval: Approval) -> None:
     # The staff channel authenticates the actor. Bind its decision to the original run.
     if (
         session.customer_id != plan.session.customer_id
@@ -75,7 +83,7 @@ def _check_actor(session: Session, plan: Proposal, approval: Approval) -> None:
         or approval.thread_id != session.thread_id
         or approval.request_id != plan.request_id
         or approval.at < plan.session.as_of
-        or not approval.actor_id.strip()
+        or staff_directory().get(approval.actor_id, {}).get("role") != approval.role
         or approval.actor_id == session.customer_id
         or (isinstance(plan.write, ReturnCall) and approval.role != RETURN_RULES.approver_role)
     ):
@@ -86,7 +94,7 @@ def record_decision(db: sqlite3.Connection, session: Session, approval: Approval
     plan = proposal(db, approval.request_id)
     if not plan:
         raise Refused("STALE_APPROVAL")
-    _check_actor(session, plan, approval)
+    check_actor(session, plan, approval)
     existing = decision(db, approval.request_id)
     if existing and existing != approval:
         raise Refused("STALE_APPROVAL")
@@ -208,7 +216,7 @@ def write(
         or saved.write.args != call.args
     ):
         raise Refused("STALE_APPROVAL")
-    _check_actor(session, saved, approval)
+    check_actor(session, saved, approval)
     if approval.decision != "approve" or decision(db, saved.request_id) != approval:
         raise Refused("FORBIDDEN")
     _check_freeze(db, session)

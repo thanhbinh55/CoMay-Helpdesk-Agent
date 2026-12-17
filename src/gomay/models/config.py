@@ -101,11 +101,21 @@ def _client(name: str) -> ModelClient:
 
 def _custom() -> Provider:
     """`MODEL_ID`, `MODEL_API_KEY` and `MODEL_BASE_URL`, the names from `.env.example`."""
+    fit = PROVIDERS["fitai"]
+    url = (os.environ.get("MODEL_BASE_URL") or fit.base_url).rstrip("/")
+    model = os.environ.get("MODEL_ID") or fit.info.name
+    # The standard FIT-AI endpoint can also be configured through the v1 variables.
+    if (
+        url == fit.base_url
+        and model == fit.info.name
+        and not (os.getenv("MODEL_CONTEXT_WINDOW") or os.getenv("MODEL_MAX_OUTPUT_TOKENS"))
+    ):
+        return Provider(url, ("MODEL_API_KEY",), fit.info, per_minute=fit.per_minute)
     return Provider(
-        os.environ.get("MODEL_BASE_URL") or PROVIDERS["fitai"].base_url,
+        url,
         ("MODEL_API_KEY",),
         ModelInfo(
-            os.environ.get("MODEL_ID") or PROVIDERS["fitai"].info.name,
+            model,
             int(os.environ.get("MODEL_CONTEXT_WINDOW", 64_000)),
             int(os.environ.get("MODEL_MAX_OUTPUT_TOKENS", 4_000)),
         ),

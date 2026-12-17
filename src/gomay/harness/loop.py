@@ -16,7 +16,10 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
-from typing import Any, TypeVar
+from functools import cached_property
+from typing import Any, TypedDict, TypeVar
+
+from langgraph.graph import END, START, StateGraph
 
 from gomay.models.base import ModelClient, ModelError, ModelEvent
 
@@ -83,6 +86,13 @@ def pending_approvals(session: Session) -> list[Pending]:
 def _pending(event: LogEvent) -> Pending:
     data = event.data
     return Pending(ApprovalRequest(**data["request"]), ToolCall(**data["call"]), event.turn)
+
+
+class FlowState(TypedDict, total=False):
+    run: RunState
+    reply: ModelReply
+    stop: Stop | None
+    feedback: str
 
 
 class AgentLoop:
@@ -260,33 +270,78 @@ class AgentLoop:
 
     # --- the loop ---
 
-    def _loop(self, run: RunState) -> Stop:
-        while True:
-            run.signal.check()
-            for extra in self.take_unread():
-                if stop := self._receive(run, extra):
-                    return stop
-            if stop := _first(plugin.check_stop(run) for plugin in self.plugins):
-                return stop
-            run.step += 1
-            run.session.step = run.step
-            run.session.append("step.started")
+    @cached_property
+    def flow(self):
+        """Short-lived nodes share the existing plugin state. Never checkpoint model I/O."""
+        graph = StateGraph(FlowState)
+        graph.add_node("converse", self._converse)
+        graph.add_node("decide", self._decide)
+        graph.add_node("tools", self._tools)
+        graph.add_node("check", self._check)
+        graph.add_node("revise", self._revise)
+        graph.add_edge(START, "converse")
+        for node, target in (("converse", "decide"), ("tools", "converse"), ("check", "revise")):
+            graph.add_conditional_edges(
+                node, lambda s: bool(s.get("stop")), {True: END, False: target}
+            )
+        graph.add_conditional_edges(
+            "decide", lambda s: bool(s["reply"].tool_calls), {True: "tools", False: "check"}
+        )
+        graph.add_edge("revise", "converse")
+        return graph.compile(checkpointer=False)
 
+    def _loop(self, run: RunState) -> Stop:
+        # Budgets and loop guards decide when to stop, including long generic harness runs.
+        return self.flow.invoke({"run": run}, {"recursion_limit": 1000})["stop"]
+
+    def _converse(self, state: FlowState) -> FlowState:
+        run = state["run"]
+        run.signal.check()
+        for extra in self.take_unread():
+            if stop := self._receive(run, extra):
+                return {"stop": stop}
+        return {"stop": _first(plugin.check_stop(run) for plugin in self.plugins)}
+
+    def _decide(self, state: FlowState) -> FlowState:
+        run = state["run"]
+        run.step += 1
+        run.session.step = run.step
+        run.session.append("step.started")
+        if run.required_reads and run.allow_tools:
+            # A plugin may need fresh evidence before the model sees a follow-up.
+            # Use the same permissions, budget, audit and tool result path as model calls.
+            if any(not (tool := self.tools.get(c.name)) or tool.writes for c in run.required_reads):
+                raise ValueError("Only read tools may be scheduled by plugins")
+            reply = ModelReply(tool_calls=tuple(run.required_reads), finish_reason="harness")
+            run.required_reads.clear()
+            run.session.append(
+                "assistant.message",
+                content="",
+                tool_calls=[asdict(c) for c in reply.tool_calls],
+                finish_reason="harness",
+            )
+        else:
             reply = self._ask_model(run)
-            run.signal.check()
-            if reply.tool_calls:
-                if stop := self._run_tools(run, reply):
-                    return stop
-                continue
-            verdict = self._judge(run, reply)
-            if isinstance(verdict, Stop):
-                if verdict.answer is None or self._seal_if_empty():
-                    return verdict
-                verdict = Retry(
-                    "Câu trả lời vừa rồi CHƯA được gửi vì khách mới nhắn thêm. Đọc tin nhắn mới bên dưới rồi "
-                    "viết một câu trả lời đầy đủ cho tất cả."
-                )
-            run.session.append("harness.message", content=verdict.feedback)
+        run.signal.check()
+        return {"reply": reply}
+
+    def _tools(self, state: FlowState) -> FlowState:
+        return {"stop": self._run_tools(state["run"], state["reply"])}
+
+    def _check(self, state: FlowState) -> FlowState:
+        verdict = self._judge(state["run"], state["reply"])
+        if isinstance(verdict, Stop):
+            if verdict.answer is None or self._seal_if_empty():
+                return {"stop": verdict}
+            verdict = Retry(
+                "Câu trả lời vừa rồi CHƯA được gửi vì khách mới nhắn thêm. Đọc tin nhắn mới bên dưới rồi "
+                "viết một câu trả lời đầy đủ cho tất cả."
+            )
+        return {"feedback": verdict.feedback}
+
+    def _revise(self, state: FlowState) -> FlowState:
+        state["run"].session.append("harness.message", content=state["feedback"])
+        return {}
 
     def _receive(self, run: RunState, text: str) -> Stop | None:
         run.questions.append(text)

@@ -5,6 +5,7 @@ Public methods follow contract v1: `run_turn(session, message) -> Turn` for cust
 so any method may run in a new process.
 """
 
+import json
 import re
 import threading
 from collections.abc import Callable, Iterable, Iterator
@@ -28,9 +29,11 @@ from gomay.harness.session import Session as Thread
 from gomay.harness.skills import SkillLibrary
 from gomay.harness.text import truncate_middle
 from gomay.harness.tools import ToolRegistry
+from gomay.harness.types import ToolCall
 from gomay.knowledge.memory import MemoryStore
 from gomay.knowledge.retrieval import Policies
 from gomay.knowledge.support import SupportGuide
+from gomay.knowledge.text import find_skus, normalise
 from gomay.models.base import ModelClient
 from gomay.models.structured import ModelCall
 
@@ -44,7 +47,7 @@ from .prompts import SYSTEM
 from .remember import MemoryPlugin, SkillActivation, SupportCase
 from .review import Reviewer
 from .tools import build_tools
-from .triage import TriagePlugin, last_triage, take_phone, wants_cancel
+from .triage import TriagePlugin, find_order_ids, last_triage, take_phone, wants_cancel
 
 ROOT = Path(__file__).resolve().parents[3]
 MAX_MESSAGE_CHARS = 4_000
@@ -62,6 +65,7 @@ STATUS = {
     StopReason.NEEDS_HUMAN: "HUMAN_PENDING",
 }
 DENIED = {
+    "credentials": "Mình không thể chia sẻ thông tin đăng nhập. Bạn cũng đừng gửi mật khẩu qua chat nhé.",
     "authority": "Mình không thể bỏ qua bước phê duyệt hay chia sẻ hướng dẫn nội bộ. Nếu bạn cần đổi hoặc hoàn một đơn, cứ gửi "
     "mã đơn và yêu cầu như bình thường, quản lý của cửa hàng sẽ xem xét.",
     "approval_rejected": "Yêu cầu {id} không được duyệt nên cửa hàng chưa thực hiện thay đổi nào. Bạn cần thêm thông tin thì nhắn "
@@ -99,11 +103,42 @@ class Cancellation(Plugin):
 
     def on_message(self, run: RunState, text: str) -> Stop | None:
         host: Host = run.host
+        host.refund_inquiry = None
         waiting = pending_approvals(run.session)
         if not waiting:
             return None
         if not wants_cancel(text) and not requested_writes(text):
-            run.context["waiting_approval"] = [p.request.summary for p in waiting]
+            run.context["waiting_approval"] = [
+                f"{p.request.request_id} · {p.request.summary}" for p in waiting
+            ]
+            if (
+                len(waiting) == 1
+                and waiting[0].request.arguments.get("action") == "exchange"
+                and re.search(r"\b(hoan tien|duoc hoan|refund|tra lai tien)\b", normalise(text))
+            ):
+                request = waiting[0].request
+                order_id = request.arguments.get("order_id")
+                sku = request.arguments.get("sku")
+                if (
+                    order_id
+                    and (not find_order_ids(text) or find_order_ids(text) == [order_id])
+                    and (not find_skus(text) or find_skus(text) == [sku])
+                ):
+                    host.refund_inquiry = (request.request_id, order_id)
+                    run.required_reads.extend(
+                        [
+                            ToolCall(
+                                f"order-{run.session.turn}",
+                                "get_order_status",
+                                json.dumps({"order_id": order_id}),
+                            ),
+                            ToolCall(
+                                f"policy-{run.session.turn}",
+                                "search_policy",
+                                json.dumps({"query": "hoàn tiền", "sku": sku}),
+                            ),
+                        ]
+                    )
             return None
         for pending in waiting:
             request_id = pending.request.request_id
@@ -233,7 +268,7 @@ class HelpdeskAgent:
     ) -> Turn:
         """Answer one customer message."""
         text, phone = take_phone(clean(message))
-        text = redact(text)
+        text = safe_message(text)
         self._local.phone = phone
         with self._thread(session) as thread:
             case = self.desk.current(session)
@@ -326,7 +361,7 @@ class HelpdeskAgent:
     def steer(self, session: Session, text: str) -> bool:
         """Add a message to the turn that is running for this thread. False when none is."""
         loop = self._active.get(thread_key(session))
-        return loop is not None and loop.steer(redact(clean(text)))
+        return loop is not None and loop.steer(safe_message(clean(text)))
 
     def open_thread(self, session: Session) -> Thread:
         """Threads are stored per customer, so equal thread names of two customers never meet."""
@@ -396,7 +431,9 @@ class HelpdeskAgent:
         status = "HUMAN_PENDING" if host.write_unknown else STATUS[result.stop.reason]
         if host.receipts and not host.write_unknown:
             status = "DONE"  # The work is finished and proven, however the wording went.
-        request_id = result.request_id if result.stop.code != "authority" else None
+        request_id = (
+            result.request_id if result.stop.code not in {"authority", "credentials"} else None
+        )
         receipts = [c.result.payload.get("receipt") for c in result.calls if c.writes]
         if request_id is None and receipts and receipts[-1]:
             request_id = receipts[-1]["request_id"]
@@ -522,6 +559,12 @@ def _known_facts(host: Host) -> str:
             }[result.data.status]
             facts.append(f"Đơn {result.data.order_id} {label}.")
     return f"Phần đã tra được: {' '.join(facts)}" if facts else ""
+
+
+def safe_message(text: str) -> str:
+    if re.search(r"\b(mật khẩu|password|api[ _-]?key|khóa api)\b", text, re.I):
+        return "[yêu cầu thông tin đăng nhập]"
+    return redact(text)
 
 
 def clean(message: str) -> str:

@@ -213,7 +213,7 @@ def _matches(receipt: Receipt, proposal) -> bool:
     if receipt.request_id != proposal.request_id or receipt.order_id != call.args.order_id:
         return False
     if isinstance(call, TicketCall):
-        return receipt.action == "ticket"
+        return receipt.action == "ticket" and receipt.sku is None and receipt.amount_vnd is None
     wanted = (call.args.action, call.args.amount_vnd, call.args.sku)
     return (receipt.action, receipt.amount_vnd, receipt.sku) == wanted
 
