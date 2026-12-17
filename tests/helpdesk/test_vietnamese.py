@@ -76,3 +76,17 @@ def test_model_must_not_select_one_of_multiple_orders_for_refund(tmp_path, sessi
     app.graph.run_turn(session, "Hoàn tiền GM1024 hoặc GM1026 giúp tôi")
     assert not app.agent.pending()
     assert any(e.details.get("reason") == "ambiguous_order" for e in app.agent.events.events)
+
+
+@pytest.mark.parametrize(
+    "text", ["Hủy phiếu R25", "Hủy yêu cầu R24 và R25", "Hoàn tiền GM1024 hoặc GM1026 giúp tôi"]
+)
+def test_ambiguous_replacement_or_wrong_id_preserves_the_existing_request(tmp_path, session, text):
+    from gomay.models.scripted import say
+
+    from .scripts import REFUND, app_at, plan, returns
+
+    app = app_at(tmp_path, *returns(), plan(), say("Bạn chọn phiếu nào?"))
+    first = app.graph.run_turn(session, REFUND)
+    app.graph.run_turn(session, text)
+    assert [p.request_id for p in app.agent.pending()] == [first.request_id]

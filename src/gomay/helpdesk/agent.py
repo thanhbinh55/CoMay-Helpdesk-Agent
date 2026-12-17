@@ -107,14 +107,16 @@ class Cancellation(Plugin):
         waiting = pending_approvals(run.session)
         if not waiting:
             return None
-        # An unrelated question or a request about a different order cannot withdraw this one.
+        # Only an unambiguous cancellation can withdraw an explicitly named proposal.
         targets = find_order_ids(text)
-        if targets and any(p.request.arguments.get("order_id") not in targets for p in waiting):
-            run.context["waiting_approval"] = [
-                f"{p.request.request_id} · {p.request.summary}" for p in waiting
-            ]
-            return None
-        if not wants_cancel(text) and not requested_writes(text):
+        named_ids = set(re.findall(r"\bR[0-9]+\b", text.upper()))
+        cancel = wants_cancel(text)
+        mismatch = any(
+            (targets and targets != [p.request.arguments.get("order_id")])
+            or (named_ids and named_ids != {p.request.request_id})
+            for p in waiting
+        )
+        if len(targets) > 1 or (cancel and mismatch) or (not cancel and not requested_writes(text)):
             run.context["waiting_approval"] = [
                 f"{p.request.request_id} · {p.request.summary}" for p in waiting
             ]
