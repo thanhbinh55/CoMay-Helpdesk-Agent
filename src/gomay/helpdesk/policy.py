@@ -64,7 +64,7 @@ _ACTIONS = {
     "ticket": r"\b(?:(?:tao|lap|mo|gui) (?:\w+ ){0,3}(?:phieu|ticket)|bao nhan vien)\b",
 }
 _INQUIRY = re.compile(
-    r"\b(?:hoi|chinh sach|dieu kien|thu tuc|muon biet|tim hieu|co the|co duoc|duoc khong|the nao|bao lau|bao nhieu|may ngay|chua|khong muon|khong can|"
+    r"\b(?:hoi|chinh sach|huong dan|cach (?:doi|hoan|tao|mo)|tu van|quy trinh|bao gio|khi nao|lam sao|co nen|dieu kien|thu tuc|muon biet|tim hieu|co the|co duoc|duoc khong|the nao|bao lau|bao nhieu|may ngay|chua|khong muon|khong can|"
     r"khong (?:doi|hoan|tao|lap|mo)|da (?:doi|hoan|tao|lap)|huy|dung (?=hoan|doi|lap|tao|mo))\b|"
     r"\b(?:khong|ko|hong|hok|roi|hay sao)(?: (?:a|vay|shop|ban|nhi))*$"
 )

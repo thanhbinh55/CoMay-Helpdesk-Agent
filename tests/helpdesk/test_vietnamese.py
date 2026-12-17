@@ -34,3 +34,23 @@ def test_non_return_actions_do_not_cancel_a_pending_ticket(text, tmp_path, sessi
     request = app.graph.run_turn(session, REFUND)
     app.graph.run_turn(session, text)
     assert [p.request_id for p in app.agent.pending()] == [request.request_id]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Cách hoàn tiền đơn GM1024",
+        "Tư vấn hoàn tiền GM1024",
+        "Quy trình hoàn đơn GM1024",
+        "Bao giờ hoàn tiền cho GM1024",
+    ],
+)
+def test_informal_policy_query_cannot_be_upgraded_to_a_write(tmp_path, session, text):
+    from gomay.models.scripted import say
+
+    from .scripts import returns
+
+    app = app_at(tmp_path, *returns(), say("Mình cần xác minh thêm."))
+    app.graph.run_turn(session, text)
+    assert not app.agent.pending()
+    assert not app.shop.snapshot()["operations"]
