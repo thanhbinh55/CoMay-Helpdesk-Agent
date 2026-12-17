@@ -206,7 +206,13 @@ def _name(staff: str) -> str:
 
 def _number(case_id: str) -> int:
     digits = case_id.removeprefix("H")
-    if not digits.isdigit():
+    if (
+        not digits.isascii()
+        or not digits.isdecimal()
+        or digits.startswith("0")
+        or len(digits) > 19
+        or int(digits) > 2**63 - 1
+    ):
         raise DeskError(f"Mã ca không hợp lệ: {case_id}.")
     return int(digits)
 

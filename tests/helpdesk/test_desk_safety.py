@@ -26,3 +26,11 @@ def test_reject_unsafe_reply_without_delivery(desk, session, message):
     with pytest.raises(DeskError):
         desk.reply(case.case_id, "S01", message)
     assert not desk.unread(session)
+
+
+@pytest.mark.parametrize("bad", ["H01", "H١", "H0", "H9223372036854775808", "H" + "9" * 5000])
+def test_invalid_case_id_cannot_alias_another_or_overflow(desk, session, bad):
+    desk.open(session, "x", "x")
+    with pytest.raises(DeskError):
+        desk.claim(bad, "S01")
+    assert desk.current(session).status == "HUMAN_PENDING"
