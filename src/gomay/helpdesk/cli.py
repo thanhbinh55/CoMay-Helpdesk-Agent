@@ -316,6 +316,26 @@ def staff(args) -> int:
             for row in desk.notes(args.target, args.actor):
                 print(f"{row['created_at']} UTC · {row['staff']} · {row['body']}")
 
+        elif args.action == "conversation":
+            case = next(
+                (
+                    c
+                    for c in desk.cases()
+                    if c.case_id == args.target and c.assigned_to == args.actor
+                ),
+                None,
+            )
+            if not case:
+                raise DeskError("Chỉ nhân viên phụ trách mới được đọc hội thoại của ca.")
+            thread = app.agent.open_thread(
+                app.session(case.customer_id, case.thread_id, args.as_of)
+            )
+            for e in thread.events:
+                if e.type == "user.message":
+                    print("Khách ·", e.data["content"])
+                elif e.type == "turn.completed":
+                    print("Shop ·", e.data["answer"])
+
         elif args.action == "transfer":
             if len(args.text) != 1:
                 raise DeskError("Cần một mã nhân viên nhận ca.")
@@ -496,6 +516,7 @@ def parser() -> argparse.ArgumentParser:
             "next",
             "claim",
             "release",
+            "conversation",
             "transfer",
             "note",
             "notes",

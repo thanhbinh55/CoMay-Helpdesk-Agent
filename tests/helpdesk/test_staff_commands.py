@@ -43,3 +43,17 @@ def test_my_queue_hides_other_assignments(staff_cli, tmp_path, session):
     desk.claim("H2", "S02")
     code, text = staff_cli("mine")
     assert code == 0 and "Máy lỗi" in text and "Không hiện" not in text
+
+
+def test_conversation_requires_ownership_and_only_shows_dialogue(staff_cli, tmp_path, session):
+    from gomay.models.scripted import say
+
+    from .scripts import app_at, plan
+
+    app = app_at(tmp_path, plan(), say("Chào bạn"))
+    app.graph.run_turn(session, "Xin chào")
+    app.agent.desk.open(session, "x", "x")
+    assert staff_cli("conversation", "H1")[0] == 2
+    staff_cli("claim", "H1")
+    code, text = staff_cli("conversation", "H1")
+    assert code == 0 and "Xin chào" in text and "Chào bạn" in text and "plugin." not in text
