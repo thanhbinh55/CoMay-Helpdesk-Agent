@@ -100,6 +100,21 @@ class OfflineModel:
         if op == "clarify" and len(find_order_ids(text)) > 1:
             return say("Bạn muốn xử lý đơn nào trước?")
 
+        if (
+            op == "clarify"
+            and ctx["intent"] == "other"
+            and not ctx.get("customer_preferences")
+            and not ctx.get("memory_changed")
+        ):
+            words = normalise(text)
+            if re.search(r"\b(cam on|cam on nhe|thanks|thank you)\b", words):
+                return say("Rất vui được hỗ trợ bạn!")
+            if words in {"hi", "hello", "chao", "xin chao", "chao shop", "shop oi"}:
+                return say("Chào bạn! Bạn cần mình hỗ trợ gì hôm nay?")
+            return say(
+                "Mình hỗ trợ đơn hàng, chính sách và lỗi bàn phím của Gõ Mây. Bạn đang gặp vấn đề gì?"
+            )
+
         if order_id and not order:
             return call(("get_order_status", {"order_id": order_id}))
         if op in {"read_order", "exchange", "refund", "ticket"} and not order:
