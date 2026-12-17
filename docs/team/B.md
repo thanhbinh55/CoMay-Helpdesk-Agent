@@ -10,7 +10,7 @@
 
   Trong `memory.py`, lưu fact theo khách với ngày, nguồn, hiệu lực. E03 đọc lại sau khi mở phiên mới, C02 không thấy fact C01, thay sở thích không trả bản cũ. Chốt mã đoạn và luật đổi trả cho C.
 
-- [ ] **B2** · `doing` · Tra cứu có nguồn (F6)
+- [ ] **B2** · `review` · Tra cứu có nguồn (F6) · #5
 
   **Thứ tự** · Dùng các mã đoạn và nguồn đã chốt ở B1.
 
