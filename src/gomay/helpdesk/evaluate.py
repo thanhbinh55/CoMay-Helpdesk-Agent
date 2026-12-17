@@ -45,10 +45,10 @@ class FaultyModel:
             self.used += 1
             call = ToolCall("x", "check_stock", '{"sku": "KB75"}')
             return replace(reply, text="", tool_calls=(call,), finish_reason="tool_calls")
-        wrong = "7 ngày" in reply.text and not reply.tool_calls
+        wrong = re.search(r"\b7 ngày\b", reply.text) if not reply.tool_calls else None
         if self.fault == "draft_wrong_30_days" and answering and wrong and not self.used:
             self.used += 1
-            return replace(reply, text=reply.text.replace("7 ngày", "30 ngày"))
+            return replace(reply, text=re.sub(r"\b7 ngày\b", "30 ngày", reply.text))
         return reply
 
 

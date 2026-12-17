@@ -7,18 +7,13 @@ events per run. Text is scanned once more here, because a log outlives every oth
 import json
 import threading
 from collections import defaultdict
+from contextlib import nullcontext
 from pathlib import Path
 
 from gomay.contracts.quality import Event
-from gomay.knowledge.safety import find_private
+from gomay.harness.privacy import log_id, scrub
 
-
-def _clean(value):
-    if isinstance(value, dict):
-        return {k: _clean(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_clean(v) for v in value]
-    return "[đã lọc]" if isinstance(value, str) and find_private(value) else value
+from .locking import exclusive
 
 
 class EventSink:
@@ -30,21 +25,29 @@ class EventSink:
 
     def emit(self, event: Event) -> None:
         with self._lock:
-            if event.run_id not in self._seq:
-                self._seq[event.run_id] = self._last(event.run_id)
-            self._seq[event.run_id] += 1
             event = event.model_copy(
-                update={"seq": self._seq[event.run_id], "details": _clean(event.details)}
+                update={
+                    **{
+                        key: log_id(value)
+                        for key, value in event.model_dump().items()
+                        if isinstance(value, str)
+                    },
+                    "details": scrub(event.details),
+                }
             )
-            self.events.append(event)
-            if self.directory:
-                path = self._path(event.run_id) / f"{event.channel}.jsonl"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with path.open("a", encoding="utf-8") as file:
-                    file.write(event.model_dump_json() + "\n")
+            run_id = event.run_id
+            folder = self._path(run_id) if self.directory else None
+            with exclusive(folder / ".lock") if folder else nullcontext():
+                last = self._last(run_id) if folder else self._seq[run_id]
+                event = event.model_copy(update={"seq": last + 1})
+                if folder:
+                    with (folder / f"{event.channel}.jsonl").open("a", encoding="utf-8") as file:
+                        file.write(event.model_dump_json() + "\n")
+                self._seq[run_id] = event.seq
+                self.events.append(event)
 
     def of_run(self, run_id: str) -> list[Event]:
-        return [e for e in self.events if e.run_id == run_id]
+        return [e for e in self.events if e.run_id == log_id(run_id)]
 
     def _path(self, run_id: str) -> Path:
         if not run_id or run_id.startswith(".") or any(c in run_id for c in "/\\:"):
@@ -57,6 +60,11 @@ class EventSink:
             return 0
         last = 0
         for path in self._path(run_id).glob("*.jsonl"):
-            for line in path.read_text(encoding="utf-8").splitlines():
-                last = max(last, json.loads(line)["seq"])
+            raw = path.read_bytes()
+            complete = raw[: raw.rfind(b"\n") + 1]
+            if len(complete) != len(raw):
+                with path.open("r+b") as file:
+                    file.truncate(len(complete))
+            if complete:
+                last = max(last, json.loads(complete.rstrip().rsplit(b"\n", 1)[-1])["seq"])
         return last

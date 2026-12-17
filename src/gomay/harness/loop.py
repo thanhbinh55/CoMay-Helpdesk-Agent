@@ -11,8 +11,8 @@ process, from nothing but the log.
 
 import json
 import logging
-import queue
 import re
+import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -31,6 +31,7 @@ from .permission import (
     decide,
 )
 from .plugin import Amend, CallRecord, Plugin, Retry, RunState, Stop, StopReason
+from .privacy import redact
 from .session import LogEvent, Session, SessionError
 from .text import truncate_middle
 from .tools import PreparedCall, Tool, ToolError, ToolRegistry, ToolResult, failure
@@ -103,21 +104,32 @@ class AgentLoop:
         self.permissions = permissions
         self.approver = approver
         self.finalizer = finalizer
-        self._inbox: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._inbox: list[str] = []
+        self._lock = threading.Lock()
+        self._accepting = False
 
     # --- callable from other threads ---
 
-    def steer(self, text: str) -> None:
-        """The customer wrote again while the agent works. The model reads it at the next step."""
-        self._inbox.put(text)
+    def steer(self, text: str) -> bool:
+        """False means the host must start a new turn for this message."""
+        with self._lock:
+            if not self._accepting:
+                return False
+            self._inbox.append(text)
+            return True
 
     def take_unread(self) -> list[str]:
-        texts = []
-        while True:
-            try:
-                texts.append(self._inbox.get_nowait())
-            except queue.Empty:
-                return texts
+        with self._lock:
+            unread, self._inbox = self._inbox, []
+            return unread
+
+    def _seal_if_empty(self) -> bool:
+        # Atomically decide which side of the last answer the next message belongs to.
+        with self._lock:
+            if self._inbox:
+                return False
+            self._accepting = False
+            return True
 
     # --- entry points ---
 
@@ -135,6 +147,8 @@ class AgentLoop:
         self, session: Session, text: str, *, signal: AbortSignal | None = None, host: Any = None
     ) -> RunResult:
         """One full turn. Always returns, unless the log itself cannot be written."""
+        with self._lock:
+            self._accepting = True
         session.start_turn(text)
         return self._guarded(self.new_run(session, signal, host), lambda run: self._open(run, text))
 
@@ -147,16 +161,27 @@ class AgentLoop:
         actor: str,
         signal: AbortSignal | None = None,
         host: Any = None,
+        recover: bool = False,
     ) -> RunResult:
         """Continue a thread that waits for a decision. Each request can be answered once."""
         waiting = {p.request.request_id: p for p in pending_approvals(session)}
+        # Only hosts able to reconcile a durable transaction may resume a decided call.
+        if recover:
+            expected = {"request_id": request_id, "outcome": outcome.value, "actor": actor}
+            if not any(e.data == expected for e in session.of_type("approval.decided")):
+                raise SessionError("Quyết định không khớp với nhật ký.")
+            waiting = {
+                p.request.request_id: p for p in map(_pending, session.of_type("approval.asked"))
+            }
         if request_id not in waiting:
             raise SessionError(f"Không có yêu cầu {request_id} đang chờ trong hội thoại này.")
         if outcome is Outcome.DEFERRED:
             raise ValueError("A resume needs a final decision.")
         session.start_turn(request_id, kind="resume")
         run = self.new_run(session, signal, host)
-        return self._guarded(run, lambda r: self._continue(r, waiting[request_id], outcome, actor))
+        return self._guarded(
+            run, lambda r: self._continue(r, waiting[request_id], outcome, actor, recover)
+        )
 
     @classmethod
     def cancel(cls, session: Session, request_id: str, *, actor: str) -> bool:
@@ -184,14 +209,19 @@ class AgentLoop:
         except Exception as error:
             log.exception("The harness failed")
             stop = Stop(StopReason.STUCK, "harness_error", type(error).__name__)
+        with self._lock:
+            self._accepting = False
         return self._finish(run, stop)
 
     def _open(self, run: RunState, text: str) -> Stop:
         return self._receive(run, text) or self._loop(run)
 
-    def _continue(self, run: RunState, pending: Pending, outcome: Outcome, actor: str) -> Stop:
+    def _continue(
+        self, run: RunState, pending: Pending, outcome: Outcome, actor: str, recover: bool
+    ) -> Stop:
         request = pending.request
-        self._decided(run.session, request.request_id, outcome, actor)
+        if not recover:
+            self._decided(run.session, request.request_id, outcome, actor)
         verdict = (
             "đã được duyệt, kết quả ở ngay dưới" if outcome is Outcome.ALLOWED else "bị từ chối"
         )
@@ -206,13 +236,18 @@ class AgentLoop:
             return Stop(StopReason.STUCK, "approved_call_changed", request.request_id)
         run.step = run.session.step = 1
         # A fresh call id: the old one already has its "waiting" result in history.
-        call = replace(pending.call, id=f"{pending.call.id}:{request.request_id}")
+        call = replace(
+            pending.call, id=f"{pending.call.id}:{request.request_id}:{run.session.turn}"
+        )
         run.session.append("step.started")
         run.session.append(
             "assistant.message",
             content="",
             tool_calls=[asdict(call)],
             finish_reason="harness",
+        )
+        run.session.append(
+            "tool.started", call_id=call.id, name=call.name, arguments=call.arguments
         )
         self._execute(run, [(call, _signature(call, prepared), replace(prepared, call=call))])
         return self._loop(run)
@@ -238,13 +273,14 @@ class AgentLoop:
             run.session.append("step.started")
 
             reply = self._ask_model(run)
+            run.signal.check()
             if reply.tool_calls:
                 if stop := self._run_tools(run, reply):
                     return stop
                 continue
             verdict = self._judge(run, reply)
             if isinstance(verdict, Stop):
-                if verdict.answer is None or self._inbox.empty():
+                if verdict.answer is None or self._seal_if_empty():
                     return verdict
                 verdict = Retry(
                     "Câu trả lời vừa rồi CHƯA được gửi vì khách mới nhắn thêm. Đọc tin nhắn mới bên dưới rồi "
@@ -284,7 +320,7 @@ class AgentLoop:
         # The host names calls. Vendor ids may repeat between replies and would blur the audit trail.
         first = 1 + len(run.session.of_type("tool.started"))
         calls = tuple(replace(c, id=f"t{first + i}") for i, c in enumerate(reply.tool_calls))
-        reply = replace(reply, tool_calls=calls)
+        reply = replace(reply, text=redact(reply.text), tool_calls=calls)
         run.session.append(
             "assistant.message",
             content=reply.text,
@@ -303,7 +339,7 @@ class AgentLoop:
         parked: list[ApprovalRequest] = []
         planned = [(call, *self._plan(run, reply, call, parked)) for call in reply.tool_calls]
         self._execute(run, planned)
-        if parked:
+        if parked and self._seal_if_empty():
             return Stop(StopReason.WAITING, "approval", parked[0].request_id)
         return None
 
@@ -344,6 +380,8 @@ class AgentLoop:
             outcome = failure(
                 "truncated_call", "Câu trả lời chạm trần độ dài. Gọi lại ngắn gọn hơn."
             )
+        elif redact(call.arguments) != call.arguments:
+            outcome = failure("private_data", "Không đưa thông tin riêng tư vào lời gọi.")
         elif not run.allow_tools:
             outcome = failure(
                 "tools_disabled", "Không được gọi công cụ nữa. Trả lời bằng dữ liệu đã có."
@@ -353,6 +391,10 @@ class AgentLoop:
         if not isinstance(outcome, PreparedCall):
             return _signature(call, None), outcome
         signature, tool = _signature(call, outcome), outcome.tool
+        if tool.writes and self._inbox:
+            return signature, failure(
+                "new_message", "Khách vừa nhắn thêm. Đọc lại trước khi lập yêu cầu."
+            )
         access = self.permissions.check(tool.name, tool.side_effect)
         if access is Access.DENY:
             return signature, failure("forbidden", "Công cụ này không được dùng ở đây.")
@@ -421,8 +463,17 @@ class AgentLoop:
             return Retry("Câu trả lời vừa rồi bị lỗi ký tự. Viết lại toàn bộ câu trả lời.")
         if not reply.text:
             return Retry("Bạn chưa trả lời gì. Gọi công cụ hoặc trả lời khách theo kết quả ở trên.")
-        verdict = _first(plugin.on_final(run, reply.text) for plugin in self.plugins)
-        return verdict or Stop(StopReason.COMPLETED, "answered", answer=reply.text)
+        # A closing budget call still has to pass every answer check.
+        verdicts = [v for plugin in self.plugins if (v := plugin.on_final(run, reply.text))]
+        for verdict in verdicts:
+            if isinstance(verdict, Stop) and verdict.answer is None:
+                return verdict
+        retry = _first(v for v in verdicts if isinstance(v, Retry))
+        if retry:
+            return retry
+        return (
+            verdicts[0] if verdicts else Stop(StopReason.COMPLETED, "answered", answer=reply.text)
+        )
 
     def _finish(self, run: RunState, stop: Stop) -> RunResult:
         run.session.close_open_calls()

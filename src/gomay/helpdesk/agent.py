@@ -7,11 +7,11 @@ so any method may run in a new process.
 
 import re
 import threading
-from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from gomay.contracts.agent import Session, Turn
 from gomay.contracts.knowledge import Passage
@@ -22,6 +22,7 @@ from gomay.harness.guards import Budget, LoopGuard
 from gomay.harness.loop import AgentLoop, RunResult, pending_approvals
 from gomay.harness.permission import Outcome, defer
 from gomay.harness.plugin import Plugin, RunState, Stop, StopReason
+from gomay.harness.privacy import log_id, redact
 from gomay.harness.session import Observer, SessionStore
 from gomay.harness.session import Session as Thread
 from gomay.harness.skills import SkillLibrary
@@ -37,7 +38,8 @@ from .checks import AnswerCheck, AskBack, Verifier
 from .desk import StaffDesk
 from .events import EventSink
 from .host import Host, Shop
-from .policy import Authority, WriteIntent
+from .locking import exclusive
+from .policy import Authority, WriteIntent, requested_writes
 from .prompts import SYSTEM
 from .remember import MemoryPlugin, SkillActivation, SupportCase
 from .review import Reviewer
@@ -100,15 +102,13 @@ class Cancellation(Plugin):
         waiting = pending_approvals(run.session)
         if not waiting:
             return None
-        asks_write = host.triage and any(
-            s.op in ("exchange", "refund", "ticket") for s in host.triage.steps
-        )
-        if not wants_cancel(text) and not asks_write:
+        if not wants_cancel(text) and not requested_writes(text):
             run.context["waiting_approval"] = [p.request.summary for p in waiting]
             return None
         for pending in waiting:
             request_id = pending.request.request_id
             host.shop.cancel(request_id)
+            host.pending_ids.discard(request_id)
             self.cancel(run.session, request_id, host.session.customer_id)
             host.trace("proposal_cancelled", request_id=request_id)
         run.context["cancelled_requests"] = [p.request.summary for p in waiting]
@@ -169,9 +169,13 @@ class HelpdeskAgent:
         self.observers = list(observers)
         self.library = SkillLibrary(skills)
         self.guide = SupportGuide(policies)
-        self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self._active: dict[str, AgentLoop] = {}
-        self.last_phone: str | None = None  # In memory only, for hosts that need to call back.
+        self._local = threading.local()
+
+    @property
+    def last_phone(self) -> str | None:
+        """The last callback number on the calling thread. It never enters a log."""
+        return getattr(self._local, "phone", None)
 
     def _loop(self) -> AgentLoop:
         """A fresh loop per turn. Plugins keep per-turn state, so turns of two customers never share one."""
@@ -203,8 +207,8 @@ class HelpdeskAgent:
                     max_session_cost_usd=limits.max_session_cost_usd,
                 ),
                 Authority(),
-                TriagePlugin(),
                 Cancellation(lambda thread, rid, who: AgentLoop.cancel(thread, rid, actor=who)),
+                TriagePlugin(),
                 SupportCase(),
                 MemoryPlugin(self.memory, model_call),
                 SkillActivation(self.library),
@@ -228,20 +232,30 @@ class HelpdeskAgent:
         self, session: Session, message: str, *, signal: AbortSignal | None = None
     ) -> Turn:
         """Answer one customer message."""
-        case = self.desk.current(session)
-        if case and case.status == "HUMAN_ACTIVE":
-            return self._with_staff(session, case.assigned_to, message)
         text, phone = take_phone(clean(message))
+        text = redact(text)
+        self._local.phone = phone
         with self._thread(session) as thread:
+            case = self.desk.current(session)
+            if case and case.status == "HUMAN_ACTIVE":
+                return self._with_staff(thread, case.assigned_to, text)
             host = self._host(session, thread)
-            host.phone = self.last_phone = phone
+            host.phone = phone
             with self._running(session) as loop:
                 return self._turn(loop.run(thread, text, signal=signal, host=host), host)
 
     def resume(self, session: Session, approval: Approval) -> Turn:
         """Record a staff decision and continue the waiting thread. Never reachable by a customer."""
         with self._thread(session) as thread:
+            frozen = self.desk.unsettled_request(session.customer_id)
+            if frozen and frozen != approval.request_id and approval.decision == "approve":
+                return Turn(
+                    status="HUMAN_PENDING",
+                    request_id=frozen,
+                    message=f"Yêu cầu {frozen} đang chờ đối soát nên chưa thể ghi thêm.",
+                )
             self.shop.record_decision(session, approval)
+            session = session.model_copy(update={"as_of": max(session.as_of, approval.at)})
             outcome = {
                 "approve": Outcome.ALLOWED,
                 "reject": Outcome.REJECTED,
@@ -250,8 +264,31 @@ class HelpdeskAgent:
             if outcome is Outcome.CANCELLED:
                 self.shop.cancel(approval.request_id)
             host = self._host(session, thread)
+            host.pending_ids.discard(approval.request_id)
+            host.recovering = any(
+                e.data["request_id"] == approval.request_id
+                for e in thread.of_type("approval.decided")
+            )
+            if host.recovering:
+                resumed = {
+                    e.turn
+                    for e in thread.of_type("turn.started")
+                    if e.data["kind"] == "resume" and e.data["input"] == approval.request_id
+                }
+                for event in thread.of_type("turn.completed"):
+                    if event.turn in resumed and event.data["code"] != "crashed":
+                        return Turn(
+                            status=STATUS[StopReason(event.data["reason"])],
+                            message=event.data["answer"],
+                            request_id=approval.request_id,
+                        )
             result = self._loop().resume(
-                thread, approval.request_id, outcome, actor=approval.actor_id, host=host
+                thread,
+                approval.request_id,
+                outcome,
+                actor=approval.actor_id,
+                host=host,
+                recover=host.recovering,
             )
             return self._turn(result, host)
 
@@ -263,9 +300,7 @@ class HelpdeskAgent:
     def steer(self, session: Session, text: str) -> bool:
         """Add a message to the turn that is running for this thread. False when none is."""
         loop = self._active.get(_key(session))
-        if loop:
-            loop.steer(take_phone(clean(text))[0])
-        return loop is not None
+        return loop is not None and loop.steer(redact(clean(text)))
 
     def open_thread(self, session: Session) -> Thread:
         """Threads are stored per customer, so equal thread names of two customers never meet."""
@@ -283,8 +318,12 @@ class HelpdeskAgent:
 
     @contextmanager
     def _thread(self, session: Session) -> Iterator[Thread]:
-        """One turn at a time per thread."""
-        with self._locks[_key(session)]:
+        """A write with an unclear outcome blocks all threads of the same customer."""
+        key = quote(log_id(session.customer_id), safe="")
+        with exclusive(
+            self.threads.directory / ".locks" / f"{key}.lock",
+            timeout=self.settings.max_seconds + 10,
+        ):
             yield self.open_thread(session)
 
     @contextmanager
@@ -297,6 +336,7 @@ class HelpdeskAgent:
 
     def _host(self, session: Session, thread: Thread) -> Host:
         host = Host(session=session, shop=self.shop, emit=self.events.emit)
+        host.pending_ids = {p.request.request_id for p in pending_approvals(thread)}
         host.frozen = self.desk.unsettled_request(session.customer_id)
         for event in thread.of_type("tool.result"):
             for passage in event.data["payload"].get("passages", []):
@@ -306,23 +346,20 @@ class HelpdeskAgent:
                     host.passages[found.chunk_id] = found
         return host
 
-    def _with_staff(self, session: Session, staff: str, message: str) -> Turn:
-        """A person owns this thread. Keep the message for them and stay silent."""
-        with self._thread(session) as thread:
-            thread.start_turn(message)
-            thread.append("user.message", content=take_phone(clean(message))[0], context={})
-            answer = f"Nhân viên {staff} đang hỗ trợ bạn và sẽ trả lời tin này."
-            thread.append(
-                "assistant.message", content=answer, tool_calls=[], finish_reason="harness"
-            )
-            thread.append(
-                "turn.completed",
-                reason="needs_human",
-                code="human_active",
-                detail=staff,
-                answer=answer,
-                steps=0,
-            )
+    @staticmethod
+    def _with_staff(thread: Thread, staff: str, text: str) -> Turn:
+        """Record the customer's message without adding an assistant reply to the conversation."""
+        thread.start_turn(text)
+        thread.append("user.message", content=text, context={})
+        answer = f"Nhân viên {log_id(staff)} đang hỗ trợ bạn và sẽ trả lời tin này."
+        thread.append(
+            "turn.completed",
+            reason="needs_human",
+            code="human_active",
+            detail=staff,
+            answer=answer,
+            steps=0,
+        )
         return Turn(status="HUMAN_ACTIVE", message=answer)
 
     @staticmethod
@@ -410,7 +447,11 @@ class _Scope(Plugin):
 
 
 def _key(session: Session) -> str:
-    return f"{session.customer_id}.{session.thread_id}"
+    # A literal dot separates the two ids, so dots inside either id must be escaped.
+    return ".".join(
+        quote(log_id(value), safe="").replace(".", "%2E")
+        for value in (session.customer_id, session.thread_id)
+    )
 
 
 def _known_facts(host: Host) -> str:

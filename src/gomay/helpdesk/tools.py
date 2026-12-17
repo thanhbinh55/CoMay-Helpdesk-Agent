@@ -38,6 +38,7 @@ from gomay.harness.permission import SideEffect
 from gomay.harness.tools import Plan, Tool, ToolContext, ToolError
 from gomay.knowledge.rules import RETURN_RULES
 from gomay.knowledge.support import SupportGuide, note, note_with_model
+from gomay.knowledge.text import find_skus
 
 from .host import Host
 from .shop.specs import TOOL_SPECS
@@ -46,7 +47,7 @@ from .shop.specs import TOOL_SPECS
 class ReturnArgs(BaseModel):
     """One flat shape for the model. The contract's refund and exchange types are built from it."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     order_id: OrderId
     action: str = Field(
         pattern="^(refund|exchange)$", description="refund là hoàn tiền, exchange là đổi"
@@ -87,6 +88,7 @@ def return_check(order: Order, at: dt.datetime) -> dict:
     return {
         "within_window": in_window,
         "window_ends": open_until.isoformat() if open_until else None,
+        "days_left": max(0, (open_until - at).days) if open_until else None,
         "defect_confirmed": order.defect_confirmed,
         "eligible": order.status == "delivered" and in_window and order.defect_confirmed,
     }
@@ -114,18 +116,14 @@ def _ticket_call(args: TicketArgs, call_id: str) -> TicketCall:
 
 def _return_call(args: ReturnArgs, call_id: str) -> ReturnCall:
     if args.action == "refund":
-        if args.amount_vnd is None:
-            raise ToolError(
-                "INVALID_ARGUMENT", "Cần amount_vnd đúng số tiền đã trả. Tra đơn để lấy số này."
-            )
+        if args.amount_vnd is None or args.sku is not None:
+            raise ToolError("INVALID_ARGUMENT", "Hoàn đúng amount_vnd đã trả, không gửi sku.")
         values = RefundArgs(
             order_id=args.order_id, action="refund", amount_vnd=args.amount_vnd, sku=None
         )
     else:
-        if args.sku is None:
-            raise ToolError(
-                "INVALID_ARGUMENT", "Cần sku đúng mã hàng trong đơn. Tra đơn để lấy mã này."
-            )
+        if args.sku is None or args.amount_vnd is not None:
+            raise ToolError("INVALID_ARGUMENT", "Đổi đúng sku trong đơn, không gửi amount_vnd.")
         values = ExchangeArgs(
             order_id=args.order_id, action="exchange", amount_vnd=None, sku=args.sku
         )
@@ -179,11 +177,15 @@ def write_once(host: Host, request_id: str, call_id: str) -> Receipt:
     proposal, approval = host.shop.proposal(request_id), host.shop.decision(request_id)
     if proposal is None or approval is None:
         raise ToolError("STALE_APPROVAL", "Yêu cầu không còn hiệu lực. Cần lập đề xuất mới.")
-    for attempt in (1, 2):
-        call = proposal.write.model_copy(update={"call_id": f"{call_id}#{attempt}"})
-        result = host.call(call, proposal, approval)
-        if isinstance(result, Refusal) and result.error not in ("WRITE_UNKNOWN", "TIMEOUT"):
-            raise ToolError(result.error, result.hint)
+    # A crash can fall anywhere between the durable decision and the result log.
+    # On recovery, read first and allow one submission only after a definite absence.
+    for attempt in (0, 1) if host.recovering else (1, 2):
+        result = None
+        if attempt:
+            call = proposal.write.model_copy(update={"call_id": f"{call_id}#{attempt}"})
+            result = host.call(call, proposal, approval)
+            if isinstance(result, Refusal) and result.error not in ("WRITE_UNKNOWN", "TIMEOUT"):
+                raise ToolError(result.error, result.hint)
         check = host.call(
             OperationCall(
                 call_id=f"{call_id}#{attempt}r", args=OperationArgs(request_id=request_id)
@@ -219,23 +221,31 @@ def _matches(receipt: Receipt, proposal) -> bool:
 def _support_tool(guide: SupportGuide, model_call) -> Tool:
     def run(args: SupportArgs, context: ToolContext) -> dict:
         host: Host = context.host
-        triage = Triage(
-            intent="support",
-            order_id=None,
-            phone=None,
-            sku=args.sku or (host.triage.sku if host.triage else None),
-            steps=[Step(when="always", op="troubleshoot")],
-        )
+        # The model can request a step, but cannot supply a new symptom, SKU or outcome.
+        message = host.support_message
         if host.support is None:
-            # Read the customer's message once, however often the model calls this tool.
-            reader = note if model_call is None else lambda m, t: note_with_model(m, t, model_call)
-            host.tried = reader(args.report, host.tried)
-        query = guide.query(triage, host.tried, args.report)
-        call = SearchCall(call_id=context.call_id, args=SearchArgs(query=query, sku=triage.sku))
-        result = host.call(call)
-        passages = result.data if isinstance(result, SearchResult) else []
-        decision = guide.decide(host.session, triage, host.tried, passages)
-        host.support, host.tried = decision, decision.tried
+            skus = find_skus(message)
+            sku = skus[0] if len(skus) == 1 else host.triage.sku if host.triage else None
+            triage = Triage(
+                intent="support",
+                order_id=None,
+                phone=None,
+                sku=sku,
+                steps=[Step(when="always", op="troubleshoot")],
+            )
+            if not host.noted:
+                host.tried = (
+                    note_with_model(message, host.tried, model_call)
+                    if model_call
+                    else note(message, host.tried)
+                )
+            query = guide.query(triage, host.tried, message)
+            call = SearchCall(call_id=context.call_id, args=SearchArgs(query=query, sku=triage.sku))
+            result = host.call(call)
+            passages = result.data if isinstance(result, SearchResult) else []
+            host.support = guide.decide(host.session, triage, host.tried, passages)
+            host.tried = host.support.tried
+        decision = host.support
         payload = {"kind": decision.kind, "say": decision.draft.message}
         if decision.handoff:
             payload["handoff"] = decision.handoff.summary
@@ -248,6 +258,7 @@ def _support_tool(guide: SupportGuide, model_call) -> Tool:
         "vừa làm. Gửi lại khách đúng nội dung `say`, giữ nguyên mã nguồn.",
         args_model=SupportArgs,
         run=run,
+        exclusive=True,
         max_calls_per_turn=2,
     )
 

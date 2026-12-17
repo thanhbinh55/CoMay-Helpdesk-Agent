@@ -315,3 +315,22 @@ def test_sessions_run_in_parallel(registry):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert out == {i: str(i) for i in range(8)}
+
+
+@pytest.mark.parametrize("handoff", [False, True])
+def test_budget_closing_answer_must_still_pass_every_check(agent, handoff):
+    from gomay.harness.plugin import Stop
+
+    checked = []
+
+    class Reject(Plugin):
+        def on_final(self, run, text):
+            checked.append(text)
+            if handoff:
+                return Stop(StopReason.NEEDS_HUMAN, "failed")
+            return Retry("sai")
+
+    result, _, _ = agent([call(look("a")), say("unsafe")], plugins=[Budget(max_steps=1), Reject()])
+    assert checked == ["unsafe"]
+    assert "unsafe" not in result.answer
+    assert result.stop.reason is (StopReason.NEEDS_HUMAN if handoff else StopReason.BUDGET)

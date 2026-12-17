@@ -22,11 +22,18 @@ _SPELLED = {
     "năm": "5",
     "sáu": "6",
     "bảy": "7",
-    "mười hai": "12",
-    "ba mươi": "30",
+    "tám": "8",
+    "chín": "9",
+    "mười": "10",
 }
+_SPELLED.update({f"mười {word}": str(10 + int(n)) for word, n in _SPELLED.items() if int(n) < 10})
+_SPELLED.update(
+    {f"{word} mươi": str(10 * int(n)) for word, n in _SPELLED.items() if 2 <= int(n) < 10}
+)
+_CORRECTION = re.compile(r"\bkhông (?:phải|đúng là) (\d+)(?: (?:ngày|tháng|tuần|giờ))?\b", re.I)
+_DURATION = re.compile(r"\b\d+ (?:ngày|tháng|tuần|giờ|năm)\b", re.I)
 _SPELLED_NUMBER = re.compile(
-    rf"\b({'|'.join(sorted(_SPELLED, key=len, reverse=True))}) (?=(?:ngày|tuần|tháng|giờ|lần|đồng|triệu)\b)",
+    rf"\b({'|'.join(sorted(_SPELLED, key=len, reverse=True))}) (?=(?:ngày|tuần|tháng|giờ|lần|đồng|triệu|chiếc|cái|sản phẩm)\b)",
     re.I,
 )
 # Words a fluent reply may add on its own. Anything else must come from the evidence or the question.
@@ -39,15 +46,27 @@ _GLUE = frozenset(
 MAX_NEW_WORDS = 6
 
 
+def numeric_text(text: str) -> str:
+    return _SPELLED_NUMBER.sub(lambda m: f"{_SPELLED[m[1].casefold()]} ", text)
+
+
 def numbers(text: str) -> set[str]:
-    text = _SPELLED_NUMBER.sub(lambda m: f"{_SPELLED[m[1].casefold()]} ", text)
+    text = numeric_text(text)
     return {n.replace(".", "").replace(",", "") for n in _NUMBER.findall(text)}
+
+
+def without_correction(claim: str, question: str) -> str:
+    """Only the explicitly denied occurrence may come from the customer's question."""
+    return _CORRECTION.sub(lambda m: "" if m[1] in numbers(question) else m[0], claim)
 
 
 def grounded(claim: str, sources: list[Passage], question: str, facts: str) -> bool:
     evidence = " ".join([*(p.content for p in sources), facts])
     if find_private(claim):
         return False
+    if any(claim.rstrip(".") in p.content for p in sources):
+        return True
+    claim = numeric_text(without_correction(claim, question))
     # Numbers come from evidence only. Repeating the customer's "30 ngày" would confirm it.
     if not numbers(claim) <= numbers(evidence):
         return False
@@ -59,5 +78,12 @@ def grounded(claim: str, sources: list[Passage], question: str, facts: str) -> b
     background = {*find_concepts(facts), *find_concepts(question, SYMPTOMS)}
     if set(find_concepts(claim)) - SHAPE - cited - background:
         return False
+    for topic in {"warranty", "exchange", "delivery"}.intersection(find_concepts(claim)):
+        matching = [p for p in sources if topic in covers(p)]
+        durations = {d.lower() for p in matching for d in _DURATION.findall(p.content)}
+        if topic == "exchange":
+            durations.update(_DURATION.findall(facts))
+        if any(d.lower() not in durations for d in _DURATION.findall(claim)):
+            return False
     new = set(words(claim)) - set(words(evidence)) - set(words(question)) - _GLUE
     return len(new) <= MAX_NEW_WORDS

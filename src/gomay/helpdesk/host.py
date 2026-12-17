@@ -54,11 +54,16 @@ class Host:
     emit: Callable[[Event], None]
     triage: Triage | None = None
     phone: str | None = None  # Read by code, never logged and never sent to a model.
+    recovering: bool = False
     evidence: list[ToolResult] = field(default_factory=list)
     receipts: list[Receipt] = field(default_factory=list)
+    pending_ids: set[str] = field(default_factory=set)
+    memory_dates: set[dt.date] = field(default_factory=set)
     write_unknown: str | None = None  # A request of this turn whose outcome nobody could confirm.
     frozen: str | None = None  # The same, left open by an earlier turn. Staff must settle it first.
     support: SupportDecision | None = None
+    support_message: str = ""
+    noted: bool = False
     tried: list[str] = field(default_factory=list)
     passages: dict[str, Passage] = field(
         default_factory=dict

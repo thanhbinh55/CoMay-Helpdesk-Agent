@@ -73,4 +73,12 @@ class Reviewer:
             run.session.append("plugin.review", ok=False, error=error.kind)
             host.trace("review_skipped", error=error.kind)
             return []
-        return [] if verdict.decision == "pass" else verdict.failures
+        return verdict_failures(verdict)
+
+
+def verdict_failures(verdict: Verdict) -> list[Failure]:
+    if verdict.decision == "pass":
+        return []
+    return verdict.failures or [
+        Failure(rule="verification", expected="nội dung được xác minh", seen=verdict.decision)
+    ]

@@ -2,12 +2,13 @@
 
 import json
 from collections.abc import Callable, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 from gomay.harness.abort import AbortSignal
+from gomay.harness.privacy import redact, scrub
 from gomay.harness.tools import parse_arguments
 from gomay.harness.types import Message, ModelReply
 
@@ -35,10 +36,15 @@ def describe(error: ValidationError) -> str:
 
 
 def parse_object(text: str) -> dict:
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
+    if "{" not in text:
         raise ValueError("không có đối tượng JSON")
-    return parse_arguments(text[start : end + 1])
+    return parse_arguments(text)
+
+
+def _object(reply: ModelReply) -> dict:
+    if reply.finish_reason != "stop" or reply.tool_calls:
+        raise ValueError("câu trả lời thiếu hoặc kèm lời gọi công cụ")
+    return parse_object(reply.text)
 
 
 def complete_json(
@@ -53,7 +59,7 @@ def complete_json(
     on_reply: Callable[[ModelReply, str | None], None] = lambda reply, problem: None,
 ) -> T:
     """`on_reply` hears about every attempt, so the caller can log usage and rejected answers."""
-    messages = list(messages)
+    messages = [replace(m, content=redact(m.content), context=scrub(m.context)) for m in messages]
     wanted = schema.model_json_schema()
     shape = {"name": schema.__name__.strip("_").lower(), "strict": True, "schema": wanted}
     problem = ""
@@ -62,7 +68,7 @@ def complete_json(
             system, messages, response_schema=shape, deadline=deadline, signal=signal
         )
         try:
-            value = schema.model_validate(parse_object(reply.text))
+            value = schema.model_validate(_object(reply))
         except ValidationError as error:
             problem = describe(error)
         except ValueError as error:
@@ -70,10 +76,11 @@ def complete_json(
         else:
             on_reply(reply, None)
             return value
+        problem = redact(problem)
         on_reply(reply, problem)
         hint = json.dumps(wanted, ensure_ascii=False)
         messages += [
-            Message("assistant", reply.text or "(trống)"),
+            Message("assistant", redact(reply.text) or "(trống)"),
             Message(
                 "user",
                 f"JSON chưa hợp lệ: {problem}. Trả lại đúng một đối tượng theo schema: {hint}",
@@ -103,7 +110,7 @@ class ModelCall:
         self.record = record
 
     def __call__(self, purpose: str, payload: dict) -> dict:
-        content = json.dumps({"purpose": purpose, **payload}, ensure_ascii=False)
+        content = json.dumps(scrub({**payload, "purpose": purpose}), ensure_ascii=False)
         try:
             reply = self.model.complete(
                 SYSTEM, [Message("user", content)], deadline=self.deadline(), signal=self.signal()
@@ -112,7 +119,7 @@ class ModelCall:
             self.record(purpose=purpose, ok=False, error=error.kind)
             raise RuntimeError(f"{purpose}: {error.kind}") from error
         try:
-            value = parse_object(reply.text)
+            value = _object(reply)
         except ValueError as error:
             self.record(purpose=purpose, ok=False, error="bad_output", usage=asdict(reply.usage))
             raise RuntimeError(f"{purpose}: bad_output") from error
