@@ -10,7 +10,7 @@
 
   Trong `planner.py`, thêm adapter thật và giả, chốt cấu hình với D. Trả Triage, giữ số 0 đầu. E01 sửa được JSON sai. X06 dừng khi sai 3 lần, hỏi lại khi thiếu mã. Không cho model cấp quyền.
 
-- [ ] **A2** · `todo` · Vòng lặp và ngữ cảnh (F2–F3)
+- [ ] **A2** · `doing` · Vòng lặp và ngữ cảnh (F2–F3)
 
   **Thứ tự** · Chốt A1 trước. Ghép vòng lặp với bộ nhớ B1, tra cứu B2, gateway đọc C1 và audit D1 khi các phần này có sẵn.
 
