@@ -14,6 +14,7 @@ from gomay.contracts.shop import Approval
 from gomay.harness.abort import AbortSignal
 from gomay.harness.session import LogEvent, SessionError
 from gomay.knowledge.answer import answer
+from gomay.knowledge.compare import compare, load_rag, render
 from gomay.knowledge.memory import describe
 from gomay.knowledge.retrieval import Policies
 from gomay.models.base import ModelError
@@ -294,6 +295,11 @@ def search(args) -> int:
     return 0
 
 
+def compare_runs(args) -> int:
+    print(render(compare(load_rag(args.base), load_rag(args.rerank))))
+    return 0
+
+
 def expand(args) -> int:
     from gomay.knowledge.expand import build_questions, save_questions
     from gomay.knowledge.retrieval import POLICY_DIR
@@ -385,6 +391,9 @@ def parser() -> argparse.ArgumentParser:
     command = add("search", search, "Tìm trong tài liệu, không cần model")
     command.add_argument("query")
     command.add_argument("--sku")
+    command = add("compare", compare_runs, "Đối chiếu truy xuất của hai bản đo")
+    command.add_argument("base", type=Path)
+    command.add_argument("rerank", type=Path)
     command = add("eval", evaluate, "Chạy 10 ca nghiệm thu bằng model thật")
     command.add_argument("--case", action="append")
     command.add_argument("--trials", type=int, default=3)

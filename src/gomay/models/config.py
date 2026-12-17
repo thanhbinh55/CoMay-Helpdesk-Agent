@@ -7,6 +7,7 @@ from typing import Any
 
 from .base import ModelClient, ModelInfo
 from .fallback import FallbackModel
+from .limiter import RateLimited
 from .openai_compat import OpenAICompatModel
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -22,6 +23,7 @@ class Provider:
     key_names: tuple[str, ...]
     info: ModelInfo
     extra_body: dict[str, Any] = field(default_factory=dict)
+    per_minute: int | None = None
 
 
 PROVIDERS = {
@@ -30,6 +32,7 @@ PROVIDERS = {
         "https://api-fit.hcmus.edu.vn/v1",
         ("FITAI_API_KEY", "API_KEY"),
         ModelInfo("Qwen-27B", 65_536, 4_000, 0.40, 1.00),
+        per_minute=110,  # The key allows 120. Retries need some room.
     ),
     "deploy": Provider(
         "https://api-cdn.deploy.com/api/v1",
@@ -74,7 +77,7 @@ def _key(provider: Provider) -> str | None:
     return next((v for name in provider.key_names if (v := os.environ.get(name))), None)
 
 
-def _client(name: str) -> OpenAICompatModel:
+def _client(name: str) -> ModelClient:
     provider = _custom() if name == "custom" else PROVIDERS.get(name)
     if provider is None:
         known = ", ".join([*PROVIDERS, "custom"])
@@ -82,9 +85,10 @@ def _client(name: str) -> OpenAICompatModel:
     key = _key(provider)
     if not key:
         raise ConfigError(f"{name} cần {' hoặc '.join(provider.key_names)} trong .env.")
-    return OpenAICompatModel(
+    model = OpenAICompatModel(
         provider.info, api_key=key, base_url=provider.base_url, extra_body=provider.extra_body
     )
+    return RateLimited(model, provider.per_minute) if provider.per_minute else model
 
 
 def _custom() -> Provider:
