@@ -1,0 +1,5 @@
+{
+  "S01": {"name": "Nhân viên mẫu 1", "role": "staff"},
+  "S02": {"name": "Nhân viên mẫu 2", "role": "staff"},
+  "M01": {"name": "Quản lý mẫu", "role": "manager"}
+}
