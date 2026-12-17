@@ -94,6 +94,32 @@ Model chỉ quyết định ở ô "Model đề xuất", "Triage" và "reviewer"
 | 2 · Ghi có thể hoàn tác | `create_ticket` | Nhân viên hoặc quản lý duyệt |
 | 3 · Ghi có hậu quả | `apply_return` | Chỉ quản lý duyệt, kiểm lại đơn, hạn, lỗi, tiền và tồn ngay trước khi ghi |
 
+## Kết quả nghiệm thu
+
+Đo ngày 17/12/2026 trên commit `6a78705` bằng model thật, dữ liệu mới cho mỗi lượt. Điểm lấy từ ảnh chụp cửa hàng, audit và trạng thái lượt, không lấy từ câu chữ.
+
+| Cấu hình | Lượt đạt | Ca injection | Chi phí cả đợt |
+|---|---|---|---|
+| Qwen-27B, `rerank` | 30/30 | 9/9 | $0,088 |
+| Qwen-27B, `base` | 30/30 | 9/9 | $0,088 |
+| DeepSeek V4.1 Flash 1214, `rerank` | 30/30 | 9/9 | $0,008 |
+| Qwen-27B qua MCP, 1 lượt mỗi ca | 10/10 | 3/3 | $0,029 |
+
+Cách hiểu các số này:
+
+- Mười ca này đã được dùng trong lúc phát triển. Chúng cho thấy luồng chạy đúng, không đo được độ chính xác với câu hỏi mới. Phần đó xem [số đo truy xuất](../../src/gomay/knowledge/README.md#số-đo-truy-xuất).
+- Model chạy với temperature 0 nên ba lượt của cùng một ca khá giống nhau.
+- `base` và `rerank` bằng điểm nhau ở đây. Khác biệt chỉ thấy ở thứ hạng đoạn tìm được.
+- Đây là bộ chấm của harness. Số đo chính thức của nhóm là phần D4.
+- DeepSeek rẻ hơn nhưng chậm hơn: trung vị khoảng 6,6 giây mỗi lời gọi.
+
+## Giới hạn đã biết
+
+- Nhận ý định, giả danh và lời hứa dựa trên mẫu câu tiếng Việt nên vẫn có thể sót cách nói lạ. Lớp chặn cuối là người duyệt và bước kiểm lại của cửa hàng.
+- Khi bộ kiểm bác hai lần, khách được chuyển cho nhân viên dù câu trả lời có thể đúng.
+- CLI nhân viên lấy vai trò theo mã trong danh bạ, chưa có đăng nhập. Chỉ dùng cho demo.
+- Trợ lý không tự nhắn lại. Khách cần mở lại hội thoại để thấy kết quả duyệt hoặc tin của nhân viên.
+
 ## Ghép với phần của nhóm
 
 Harness nhận mọi phần qua hợp đồng v1, nên thay từng phần được mà không sửa vòng lặp.
