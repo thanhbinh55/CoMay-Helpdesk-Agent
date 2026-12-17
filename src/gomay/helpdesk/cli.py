@@ -544,6 +544,15 @@ def evaluate(args) -> int:
             )
         return 0
 
+    if args.out is not None:
+        if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
+            raise ValueError("Thư mục kết quả đã có dữ liệu. Chọn thư mục mới để giữ riêng audit.")
+        args.out.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            (args.out / ".running").touch(exist_ok=False)
+        except FileExistsError as exc:
+            raise ValueError("Thư mục kết quả đang được dùng.") from exc
+
     model = model_from_env()
     jobs = [(case, trial) for case in cases for trial in range(1, args.trials + 1)]
 
@@ -555,6 +564,9 @@ def evaluate(args) -> int:
 
     with ThreadPoolExecutor(args.jobs) as pool:
         trials = list(pool.map(run, jobs))
+    if args.out is not None:
+        (args.out / ".running").unlink()
+
     steady = 0
     for case in cases:
         mine = [t for t in trials if t.case_id == case["id"]]

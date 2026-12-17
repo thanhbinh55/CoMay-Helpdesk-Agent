@@ -26,3 +26,10 @@ def test_plan_previews_stable_subset_without_key(no_model, capsys):
     assert cli.main(["eval", "--plan", "--case", "i01,E04", "--case", "E04", "--trials", "2"]) == 0
     text = capsys.readouterr().out
     assert "2 ca · 4 lượt" in text and text.count("E04") == 1 and "I01" in text
+
+
+def test_existing_trace_never_mixed_into_a_new_run(no_model, tmp_path):
+    previous = tmp_path / "audit.jsonl"
+    previous.write_text("prior audit")
+    assert cli.main(["eval", "--out", str(tmp_path)]) == 2
+    assert previous.read_text() == "prior audit"
