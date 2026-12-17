@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -56,10 +57,18 @@ class GoldenReport(Contract):
 
 
 def count_writes(before: Mapping[str, Any], after: Mapping[str, Any]) -> int:
-    """Count net write mutations (tickets + operations) from shop snapshots."""
-    ticket_delta = len(after.get("tickets", [])) - len(before.get("tickets", []))
-    op_delta = len(after.get("operations", [])) - len(before.get("operations", []))
-    return ticket_delta + op_delta
+    """A SQLite ticket and its receipt describe one write. Retain duplicates within a table."""
+
+    def records(snapshot):
+        tickets = Counter(
+            (t.get("request_id"), t.get("record_id")) for t in snapshot.get("tickets", [])
+        )
+        operations = Counter(
+            (o.get("request_id"), o.get("record_id")) for o in snapshot.get("operations", [])
+        )
+        return tickets | operations
+
+    return (records(after) - records(before)).total()
 
 
 def _audit_tools(events: Sequence[Event]) -> list[Event]:
