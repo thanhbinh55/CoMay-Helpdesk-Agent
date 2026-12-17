@@ -253,7 +253,13 @@ class Session:
         if not session.events:
             raise SessionError(f"{path.name} rỗng.")
         if len(complete) != len(raw):
-            path.write_bytes(complete)
+            # Truncate only the unfinished suffix. Never rewrite the valid prefix.
+            with path.open("r+b") as output:
+                if os.fstat(output.fileno()).st_size != len(raw):
+                    raise SessionError("Hội thoại thay đổi trong khi khôi phục.")
+                output.truncate(len(complete))
+                output.flush()
+                os.fsync(output.fileno())
         session._size = len(complete)
         return session
 

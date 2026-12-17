@@ -38,3 +38,24 @@ def test_invalid_payload_does_not_block_listing_healthy_threads(tmp_path, change
     with pytest.raises(SessionError):
         store.load("bad")
     assert [s.thread_id for s in store.list()] == ["good"]
+
+
+def test_partial_recovery_never_truncates_newer_data(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    store = SessionStore(tmp_path)
+    store.open("T1").start_turn("x")
+    path = store.path("T1")
+    original = path.read_bytes()
+    read = Path.read_bytes
+
+    def racing_reader(file):
+        content = read(file)
+        with file.open("ab") as stream:
+            stream.write(b"concurrent append")
+        return content + b"{"
+
+    monkeypatch.setattr(Path, "read_bytes", racing_reader)
+    with pytest.raises(SessionError):
+        store.load("T1")
+    assert read(path) == original + b"concurrent append"
