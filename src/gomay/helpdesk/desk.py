@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gomay.contracts.agent import Session
+from gomay.harness.privacy import redact, scrub
+from gomay.quality.sanitize import sanitize_details
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,9 @@ class StaffDesk:
 
     def open(self, session: Session, reason: str, summary: str, **details) -> Case:
         """One open case per thread. A second problem is added to the first."""
+        reason, summary = redact(reason), redact(summary)
+        details = sanitize_details(scrub(details))
+
         with self._write() as db:
             row = self._open_row(db, session)
             if row is None:
