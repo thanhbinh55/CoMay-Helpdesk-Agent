@@ -255,6 +255,14 @@ def staff(args) -> int:
                     f"{c.case_id} · {c.customer_id}/{c.thread_id} · {c.status}{owner} · {c.reason}\n     {c.summary}"
                 )
             return 0
+        if args.action == "mine":
+            owned = [c for c in desk.cases() if c.assigned_to == args.actor]
+            for c in owned:
+                print(f"{c.case_id} · {c.customer_id}/{c.thread_id} · {c.reason} · {c.summary}")
+            if not owned:
+                print("Bạn chưa nhận ca nào.")
+            return 0
+
         if args.action == "workload":
             stats = desk.workload()
             print(f"Chờ nhận · {stats['waiting']}")
@@ -483,6 +491,7 @@ def parser() -> argparse.ArgumentParser:
             "reject",
             "revise",
             "resume",
+            "mine",
             "workload",
             "next",
             "claim",

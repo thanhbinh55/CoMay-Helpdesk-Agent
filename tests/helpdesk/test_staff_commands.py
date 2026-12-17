@@ -33,3 +33,13 @@ def test_case_operations_work_without_model_key(staff_cli, tmp_path, session):
     ]:
         assert staff_cli(*args)[0] == 0
     assert desk.current(session).assigned_to == "S02"
+
+
+def test_my_queue_hides_other_assignments(staff_cli, tmp_path, session):
+    desk = StaffDesk(tmp_path / "desk.db")
+    desk.open(session, "x", "Máy lỗi")
+    desk.claim("H1", "S01")
+    desk.open(session.model_copy(update={"thread_id": "T22"}), "x", "Không hiện")
+    desk.claim("H2", "S02")
+    code, text = staff_cli("mine")
+    assert code == 0 and "Máy lỗi" in text and "Không hiện" not in text
