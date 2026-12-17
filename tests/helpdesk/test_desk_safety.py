@@ -51,3 +51,15 @@ def test_only_assignee_can_release_and_history_follows_next_staff(desk, session)
     assert desk.release("H1", "S01").assigned_to is None
     assert desk.claim("H1", "S02").assigned_to == "S02"
     assert desk.unread(session) == [("S01", "Đã tiếp nhận")]
+
+
+def test_transfer_cuts_off_previous_owner_without_enabling_bot(desk, session):
+    desk.open(session, "lỗi", "x")
+    desk.claim("H1", "S01")
+    with pytest.raises(DeskError):
+        desk.transfer("H1", "S02", "M01")
+    assert desk.transfer("H1", "S01", "M01").status == "HUMAN_ACTIVE"
+    with pytest.raises(DeskError):
+        desk.reply("H1", "S01", "Tin cũ")
+    desk.reply("H1", "M01", "Đã nhận")
+    assert desk.unread(session) == [("M01", "Đã nhận")]

@@ -147,6 +147,17 @@ class StaffDesk:
                 raise DeskError(f"Ca {case_id} không còn chờ người nhận.")
             return self._get(db, case_id)
 
+    def transfer(self, case_id: str, staff: str, recipient: str) -> Case:
+        """Change ownership in one transaction, without reopening the case."""
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            if _name(recipient) == staff:
+                raise DeskError("Chọn nhân viên khác để bàn giao.")
+            db.execute(
+                "UPDATE cases SET assigned_to=? WHERE id=?", (_name(recipient), _number(case_id))
+            )
+            return self._get(db, case_id)
+
     def release(self, case_id: str, staff: str) -> Case:
         """Return an active case to the shared queue without losing messages."""
         with self._write() as db:

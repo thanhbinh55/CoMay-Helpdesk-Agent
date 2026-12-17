@@ -278,6 +278,14 @@ def staff(args) -> int:
             print(f"[{turn.status}] Gửi khách: {turn.message}")
         elif args.action == "claim":
             print(f"{args.actor} nhận ca {desk.claim(args.target, args.actor).case_id}.")
+        elif args.action == "transfer":
+            if len(args.text) != 1:
+                raise DeskError("Cần một mã nhân viên nhận ca.")
+            recipient = args.text[0]
+            _person(recipient)
+            case = desk.transfer(args.target, args.actor, recipient)
+            print(f"Đã chuyển {case.case_id} cho {case.assigned_to}.")
+
         elif args.action == "release":
             case = desk.release(args.target, args.actor)
             print(f"Đã trả ca {case.case_id} về hàng chờ.")
@@ -444,6 +452,7 @@ def parser() -> argparse.ArgumentParser:
             "resume",
             "claim",
             "release",
+            "transfer",
             "reply",
             "resolve",
             "brief",
