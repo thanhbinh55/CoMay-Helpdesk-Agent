@@ -526,8 +526,15 @@ def evaluate(args) -> int:
 
     from .evaluate import load_cases, run_case
 
+    if args.trials < 1 or not 1 <= args.jobs <= 4:
+        raise ValueError("Cần ít nhất một lượt và từ 1 đến 4 ca chạy song song.")
+    requested = {value.strip().upper() for group in args.case or [] for value in group.split(",")}
+    suite = load_cases()
+    unknown = requested - {c["id"] for c in suite}
+    if unknown:
+        raise ValueError(f"Mã ca không hợp lệ: {sorted(unknown)}")
+    cases = [c for c in suite if not requested or c["id"] in requested]
     model = model_from_env()
-    cases = [c for c in load_cases() if not args.case or c["id"] in args.case]
     jobs = [(case, trial) for case in cases for trial in range(1, args.trials + 1)]
 
     def run(job):
