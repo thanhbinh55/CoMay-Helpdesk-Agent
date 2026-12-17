@@ -242,6 +242,7 @@ class HelpdeskAgent:
         """Record a staff decision and continue the waiting thread. Never reachable by a customer."""
         with self._thread(session) as thread:
             self.shop.record_decision(session, approval)
+            session = session.model_copy(update={"as_of": max(session.as_of, approval.at)})
             outcome = {
                 "approve": Outcome.ALLOWED,
                 "reject": Outcome.REJECTED,

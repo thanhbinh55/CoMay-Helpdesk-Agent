@@ -101,7 +101,7 @@ def build_draft(text: str, call_ids: Iterable[str]) -> Draft:
 
 
 def _digits(text: str) -> set[str]:
-    return {re.sub(r"\D", "", m) for m in _MONEY.findall(text)}
+    return {re.sub(r"\D", "", m) for m in _MONEY.findall(_DATE.sub(" ", text))}
 
 
 def check_answer(host: Host, text: str, question: str, context: str = "") -> list[Failure]:
