@@ -191,7 +191,9 @@ class Session:
             return
         line = (json.dumps(asdict(event), ensure_ascii=False) + "\n").encode()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(
+            self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600
+        )
         with os.fdopen(fd, "ab") as file:
             if file.seek(0, os.SEEK_END) != self._size:
                 raise SessionError(f"Hội thoại {self.thread_id} đang được cửa sổ khác ghi vào.")
@@ -213,6 +215,9 @@ class Session:
     @classmethod
     def load(cls, path: Path, *, observers: Iterable[Observer] = ()) -> "Session":
         """Read a log. A half-written last line is cut off. Any other damage refuses to load."""
+        if path.is_symlink():
+            raise SessionError("Không mở liên kết tượng trưng làm hội thoại.")
+
         raw = path.read_bytes()
         complete = raw[: raw.rfind(b"\n") + 1]
         session = cls(path.stem, path=path, observers=observers)
