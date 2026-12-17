@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .privacy import scrub
+from .privacy import log_id, scrub
 from .types import Message, ToolCall, Usage
 
 log = logging.getLogger(__name__)
@@ -85,7 +85,7 @@ class Session:
         path: Path | None = None,
         observers: Iterable[Observer] = (),
     ) -> None:
-        self.thread_id = thread_id or f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+        self.thread_id = thread_id or f"{datetime.now():%Y%m%dT%H%M%S}-{secrets.token_hex(6)}"
         self.path = path
         self.observers = list(observers)
         self.events: list[LogEvent] = []
@@ -184,6 +184,8 @@ class Session:
 
     def _event(self, seq: int, type: str, data: dict[str, Any]) -> LogEvent:
         now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        if type == "thread.started":
+            data = {**data, "storage_id": log_id(self.thread_id)}
         return LogEvent(seq, now, self.turn, self.step, type, scrub(data))
 
     def _write(self, event: LogEvent) -> None:
@@ -241,7 +243,12 @@ class Session:
             if number == 0 and event.data.get("version") != FORMAT_VERSION:
                 raise SessionError(f"{path.name} dùng định dạng của phiên bản khác.")
             if number == 0 and (
-                event.type != "thread.started" or event.data.get("thread_id") != path.stem
+                event.type != "thread.started"
+                or (
+                    event.data["storage_id"] != scrub(log_id(path.stem))
+                    if "storage_id" in event.data
+                    else event.data.get("thread_id") != scrub(path.stem)
+                )
             ):
                 raise SessionError(f"{path.name} không khớp mã hội thoại gốc.")
 

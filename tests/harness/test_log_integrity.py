@@ -59,3 +59,14 @@ def test_partial_recovery_never_truncates_newer_data(tmp_path, monkeypatch):
     with pytest.raises(SessionError):
         store.load("T1")
     assert read(path) == original + b"concurrent append"
+
+
+def test_masked_ids_remain_distinct_when_checked_after_restart(tmp_path):
+    store = SessionStore(tmp_path)
+    original = "20261218-013024-5c89"
+    store.open(original).start_turn("x")
+    assert store.load(original).turn == 1
+    other = "20261218-013025-5c89"
+    store.path(other).write_bytes(store.path(original).read_bytes())
+    with pytest.raises(SessionError):
+        store.load(other)
