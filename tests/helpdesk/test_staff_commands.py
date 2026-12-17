@@ -57,3 +57,13 @@ def test_conversation_requires_ownership_and_only_shows_dialogue(staff_cli, tmp_
     staff_cli("claim", "H1")
     code, text = staff_cli("conversation", "H1")
     assert code == 0 and "Xin chào" in text and "Chào bạn" in text and "plugin." not in text
+
+
+def test_inspect_reads_pending_proposal_without_mutation(staff_cli, tmp_path, session):
+    from .scripts import REFUND, app_at, returns
+
+    app = app_at(tmp_path, *returns())
+    pending = app.graph.run_turn(session, REFUND)
+    code, text = staff_cli("inspect", pending.request_id)
+    assert code == 0 and "GM1024" in text and "890000" in text and "Chưa có" in text
+    assert app.shop.decision(pending.request_id) is None

@@ -233,6 +233,23 @@ def staff(args) -> int:
     app = _app(args, watch=args.steps)
     desk = app.agent.desk
     try:
+        if args.action == "inspect":
+            proposal = app.shop.proposal(args.target) if args.target else None
+            if not proposal:
+                raise DeskError("Không tìm thấy phiếu.")
+            decision = app.shop.decision(proposal.request_id)
+            print(
+                f"{proposal.request_id} · {proposal.session.customer_id}/{proposal.session.thread_id} · {proposal.write.name}"
+            )
+            print(proposal.write.args.model_dump(exclude_none=True))
+            print("Nguồn ·", ", ".join(proposal.policy_refs) or "không áp dụng")
+            print(
+                f"Quyết định · {decision.decision} · {decision.actor_id}"
+                if decision
+                else "Chưa có quyết định."
+            )
+            return 0
+
         if args.action == "list":
             interrupted = app.graph.interrupted()
             for p in app.agent.pending():
@@ -507,6 +524,7 @@ def parser() -> argparse.ArgumentParser:
         default="list",
         choices=[
             "list",
+            "inspect",
             "approve",
             "reject",
             "revise",
