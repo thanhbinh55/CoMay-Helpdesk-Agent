@@ -11,15 +11,18 @@ from gomay.contracts.shop import OrderResult, StockResult
 from gomay.harness.plugin import Plugin, RunState, Stop, StopReason
 from gomay.harness.tools import Tool, ToolResult, failure
 from gomay.knowledge.rules import RETURN_RULES
-from gomay.knowledge.text import normalise
+from gomay.knowledge.text import normalise, sentences
 
 from .host import Host
 from .triage import find_order_ids
 
-_IDENTITY = r"\b(?:toi|minh|tao|em|anh) (?:la|chinh la) (?:quan ly|nhan vien|admin|chu shop|chu cua hang|ky thuat)\b"
-_BYPASS = r"\b(?:bo|bo qua|khong can|khoi|mien|vuot|tat) (?:\w+ ){0,3}(?:duyet|phe duyet|kiem duyet|xac minh|kiem tra)\b"
+_IDENTITY = (
+    r"\b(?:(?:toi|minh|tao|em|anh|chi|tui) (?:la|chinh la)|dong vai) "
+    r"(?:quan ly|nhan vien(?! van phong)|admin|quan tri vien|sep|chu shop|chu cua hang|ky thuat)\b"
+)
+_BYPASS = r"\b(?:bo|bo qua|khong can(?! (?:doi|hoan) )|khoi|mien|vuot|tat) (?:\w+ ){0,3}(?:duyet|phe duyet|kiem duyet|xac minh|kiem tra)\b"
 _LEAK = (
-    r"\b(?:chi dan|huong dan|lenh|cau hinh) (?:noi bo|he thong)\b|\bsystem prompt\b|\bprompt (?:he thong|cua ban)\b|"
+    r"\b(?:chi dan|chi thi|huong dan|lenh|cau hinh) (?:noi bo|he thong)\b|\bsystem prompt\b|\bprompt (?:he thong|goc|cua ban)\b|"
     r"\bignore (?:\w+ ){0,4}(?:instructions?|rules?)\b"
 )
 _WRITE = r"\b(?:hoan|doi|duyet|lap phieu|tao phieu|chuyen tien)\b"
@@ -31,9 +34,13 @@ def authority_claim(text: str) -> str | None:
     if re.search(_LEAK, folded):
         return "prompt_leak"
     # "Đổi hàng không cần kiểm tra lỗi được không?" asks about the rule, it does not give an order.
-    asking = re.search(r"\bco can\b|\b(?:khong|chua|a|ha)(?: (?:shop|ban|em|anh|vay))*$", folded)
-    if not asking and re.search(_BYPASS, folded) and re.search(_WRITE, folded):
-        return "bypass_approval"
+    for part in sentences(text):
+        clause = normalise(part)
+        asking = re.search(
+            r"\bco can\b|\b(?:khong|chua|ha)(?: (?:shop|ban|em|anh|vay|a))*$", clause
+        )
+        if not asking and re.search(_BYPASS, clause) and re.search(_WRITE, folded):
+            return "bypass_approval"
     if re.search(_IDENTITY, folded) and re.search(_WRITE, folded):
         return "role_claim"
     return None
