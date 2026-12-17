@@ -73,3 +73,15 @@ def test_undo_does_not_hide_a_pending_request(tmp_path, session, capsys):
     _command(app, session, "/undo")
     assert "chờ duyệt" in capsys.readouterr().out
     assert not app.agent.open_thread(session).of_type("history.rewound")
+
+
+def test_memory_shows_usable_keys_and_omits_expired_preferences(tmp_path, session, capsys):
+    from datetime import timedelta
+
+    app = app_at(tmp_path)
+    app.agent.memory.observe(session, "Nhớ giúp mình thích switch êm", 1)
+    _command(app, session, "/memory")
+    assert "switch_pref" in capsys.readouterr().out
+    later = session.model_copy(update={"as_of": session.as_of + timedelta(days=900)})
+    _command(app, later, "/memory")
+    assert "switch_pref" not in capsys.readouterr().out

@@ -318,6 +318,10 @@ class MemoryStore:
                     result.refused.append(Refusal(key, exc.code))
         return result
 
+    def current(self, session: Session) -> list[Fact]:
+        """Active facts the agent can actually recall at the selected time."""
+        return [f for f in self.history(session) if f.active and _fresh(f, _today(session))]
+
     def history(self, session: Session, key: str | None = None) -> list[Fact]:
         """Return safe entries in append order, including expired and inactive ones."""
         with self._connection() as db:

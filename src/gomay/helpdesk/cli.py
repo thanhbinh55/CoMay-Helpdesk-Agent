@@ -32,7 +32,12 @@ from .shop.business import Refused, staff_directory
 
 DIM, BOLD, RESET = ("\033[2m", "\033[1m", "\033[0m") if sys.stdout.isatty() else ("", "", "")
 HELP = """/memory  xem điều shop đã nhớ     /forget KHÓA  xóa một sở thích
-/source MÃ  tra văn bản hiện hành của nguồn đã trích\n/history  xem lại câu trả lời và kết quả duyệt\n/usage   số lượt, token và chi phí của phiên\n/case    trạng thái hỗ trợ\n/requests  phiếu chờ duyệt trong hội thoại\n/undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
+/source MÃ  tra văn bản hiện hành của nguồn đã trích
+/history  xem lại câu trả lời và kết quả duyệt
+/usage   số lượt, token và chi phí của phiên
+/case    trạng thái hỗ trợ
+/requests  phiếu chờ duyệt trong hội thoại
+/undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
 /help    xem lệnh                  /quit    thoát
 Nhắn thêm trong lúc trợ lý đang trả lời thì trợ lý đọc luôn. Ctrl-C dừng câu đang trả lời."""
 
@@ -188,8 +193,8 @@ def chat(args) -> int:
 def _command(app: App, session: Session, text: str) -> None:
     name, _, value = text.partition(" ")
     if name == "/memory":
-        facts = [f for f in app.agent.memory.history(session) if f.active]
-        print("\n".join(describe(f) for f in facts) or "Shop chưa nhớ gì về bạn.")
+        facts = app.agent.memory.current(session)
+        print("\n".join(f"{f.key} · {describe(f)}" for f in facts) or "Shop chưa nhớ gì về bạn.")
     elif name == "/requests":
         from .agent import thread_key
 
