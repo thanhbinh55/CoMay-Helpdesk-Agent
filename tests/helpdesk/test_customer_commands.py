@@ -97,3 +97,13 @@ def test_forget_all_needs_confirmation_and_is_customer_scoped(tmp_path, session)
     _command(app, session, "/forget-all CONFIRM")
     assert not app.agent.memory.current(session)
     assert app.agent.memory.current(other)
+
+
+def test_recall_preview_uses_the_real_filter_without_logging_a_turn(tmp_path, session, capsys):
+    app = app_at(tmp_path)
+    app.agent.memory.observe(session, "Nhớ giúp mình thích switch êm", 1)
+    _command(app, session, "/recall mình thích switch nào?")
+    assert "êm" in capsys.readouterr().out
+    _command(app, session, "/recall KB75 còn hàng không?")
+    assert "êm" not in capsys.readouterr().out
+    assert not app.agent.model.calls and not app.agent.threads.list()

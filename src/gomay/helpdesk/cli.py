@@ -32,7 +32,7 @@ from .shop.business import Refused, staff_directory
 
 DIM, BOLD, RESET = ("\033[2m", "\033[1m", "\033[0m") if sys.stdout.isatty() else ("", "", "")
 HELP = """/memory  xem điều shop đã nhớ     /forget KHÓA  xóa một sở thích
-/forget-all  ngừng dùng toàn bộ sở thích đã lưu\n/source MÃ  tra văn bản hiện hành của nguồn đã trích
+/forget-all  ngừng dùng toàn bộ sở thích đã lưu\n/recall CÂU HỎI  xem sở thích liên quan mà không gửi tin\n/source MÃ  tra văn bản hiện hành của nguồn đã trích
 /history  xem lại câu trả lời và kết quả duyệt
 /usage   số lượt, token và chi phí của phiên
 /case    trạng thái hỗ trợ
@@ -248,6 +248,10 @@ def _command(app: App, session: Session, text: str) -> None:
         else:
             count = app.agent.memory.forget_all(session)
             print(f"Đã ngừng dùng {count} sở thích.")
+
+    elif name == "/recall":
+        facts = app.agent.memory.recall(session, value.strip())
+        print("\n".join(describe(f) for f in facts) or "Không có sở thích liên quan.")
 
     elif name == "/forget":
         print("Đã xóa." if app.agent.memory.forget(session, value.strip()) else "Không có mục này.")
