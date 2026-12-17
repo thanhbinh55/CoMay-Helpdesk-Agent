@@ -258,8 +258,15 @@ def test_related_question_does_not_cancel_the_pending_write(tmp_path, session):
 
 
 def test_current_order_overrides_an_old_order_in_the_dialog(tmp_path, session):
-    app = app_at(tmp_path, plan("order_status", "read_order", "GM1024"), STOP, *returns(), STOP)
-    app.agent.run_turn(session, "Xem GM1024.")
+    app = app_at(
+        tmp_path,
+        plan("order_status", "read_order", "GM1024"),
+        call(lookup("GM1024")),
+        say("Đơn GM1024 đã giao."),
+        *returns(),
+        STOP,
+    )
+    assert app.agent.run_turn(session, "Xem GM1024.").status == "DONE"
     assert app.agent.run_turn(session, "Hoàn tiền GM1026 giúp mình").status == "DONE"
     assert not app.agent.pending()
 

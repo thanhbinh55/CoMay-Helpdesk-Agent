@@ -22,9 +22,26 @@ uv run --locked python -m gomay demo --stock timeout
 uv run --locked python -m evals.run --check
 ```
 
-**Trợ lý đầy đủ** · [Harness của Gõ Mây](docs/harness/README.md) chạy trọn luồng hỏi đáp, duyệt và bàn giao bằng model thật. Lệnh nằm trong `python -m gomay.helpdesk`.
+## Chạy hội thoại
 
-**Phạm vi bản demo LangGraph** · LangGraph chạy một tình huống mẫu với schema Pydantic, 3 đơn, 3 SKU, tìm kiếm từ khóa và kiểm trích dẫn nguyên văn. Demo trả `LIMITED`, chỉ đọc dữ liệu và ghi sự kiện trong bộ nhớ. Chưa nối model, bộ nhớ bền, duyệt ghi, MCP hay đo điểm. Các mục dưới mô tả thiết kế đích.
+`python -m gomay` và `python -m gomay.helpdesk` cùng dùng [harness](docs/harness/README.md), cửa hàng SQLite, bộ nhớ và hàng chờ duyệt. Khi dùng model thật, tạo `.env` theo [.env.example](.env.example) nếu chưa có. FIT-AI nhận `FITAI_API_KEY` hoặc bộ ba `MODEL_ID`, `MODEL_BASE_URL`, `MODEL_API_KEY`.
+
+```bash
+uv run --locked python -m gomay seed --profile demo
+uv run --locked python -m gomay --as-of 2026-12-17T09:00 chat --customer C01 --thread T1 --steps
+uv run --locked python -m gomay chat --offline --customer C02 --message "Tra đơn GM1025"
+```
+
+- Mốc `--as-of` giúp tái hiện thời hạn đổi trả của bộ mẫu. Nếu bỏ qua, CLI dùng giờ hiện tại ở Việt Nam. Dùng cùng mốc khi chạy lệnh duyệt.
+- `--steps` in diễn biến trên stderr. `chat --message` trả JSON. `--offline` sử dụng bộ quy tắc mẫu, tắt reviewer bằng LLM và giữ nguyên kiểm chứng bằng code. Lệnh `demo` chạy riêng tình huống chỉ đọc X02.
+- Dữ liệu đặt trong `.local/helpdesk`. Dùng `--home` trước tên lệnh hoặc đặt `GOMAY_STATE_DIR` để chọn kho khác. `seed` khởi tạo nếu cần và giữ dữ liệu đã có. Lịch sử và phiếu cũ trong `.local/gomay` thuộc nhánh A trước tích hợp, không tự nhập sang kho mới. Mã phiếu chỉ có ý nghĩa trong kho đã tạo ra nó.
+
+**Nhân viên** đặt mật khẩu riêng trong `.env` theo tài khoản. S01 dùng `GOMAY_STAFF_TOKEN`, S02 dùng `GOMAY_S02_TOKEN`, M01 dùng `GOMAY_MANAGER_TOKEN`. CLI hỏi mật khẩu qua terminal trước khi mở danh sách hay xử lý ca. Chỉ quản lý được duyệt đổi hoặc hoàn. Xem đúng mã trong danh sách trước khi duyệt.
+
+```bash
+uv run --locked python -m gomay staff list --actor M01
+uv run --locked python -m gomay --as-of 2026-12-17T09:00 staff approve R24 --actor M01
+```
 
 ## Một câu hỏi, hai ý định
 
@@ -39,6 +56,8 @@ Agent xác minh đơn, đối chiếu chính sách và tra tồn kho KB68. Kết
 | Chưa xác minh được tồn | Báo phần chưa kiểm tra được. Giữ cả hai nhánh chờ xác minh. |
 
 ## Kiến trúc AI
+
+[AgentLoop](src/gomay/harness/loop.py) điều phối từng bước bằng LangGraph trong bộ nhớ. Model đọc kết quả tool rồi quyết định tiếp. Khi bộ kiểm yêu cầu sửa câu trả lời, hệ thống khóa tool. [HelpdeskGraph](src/gomay/helpdesk/graph.py) lưu checkpoint riêng cho từng phiếu. Việc khôi phục kiểm tra phiên gốc, quyền và nội dung đề xuất trước khi chạy tiếp.
 
 [![LangGraph điều phối mô hình, bộ nhớ, kỹ năng, công cụ và bước kiểm chứng của Gõ Mây](docs/architecture.png)](docs/architecture.svg)
 

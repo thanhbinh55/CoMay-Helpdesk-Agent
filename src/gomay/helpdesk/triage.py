@@ -116,7 +116,16 @@ class TriagePlugin(Plugin):
             host.trace("triage_failed", attempts=3)
             host.triage = by_rules(text, text)
             return Stop(StopReason.STUCK, "triage_invalid", str(error))
-        if previous and triage.intent == previous.intent:
+        # Keep the last verified subject across intent changes. Never infer a write target.
+        if (
+            previous
+            and not find_order_ids(text)
+            and not find_skus(text)
+            and (
+                triage.intent in {"policy", "support", "stock", "order_status"}
+                or triage.intent == previous.intent == "other"
+            )
+        ):
             # "Còn đơn đó thì sao" keeps the subject of the conversation.
             triage = triage.model_copy(
                 update={
@@ -140,6 +149,10 @@ class TriagePlugin(Plugin):
 def wants_cancel(text: str) -> bool:
     """ "Thôi, chỉ xem chính sách" withdraws a waiting request. A new question alone does not."""
     folded = normalise(text)
+    if "?" in text or re.search(
+        r"\b(dung huy|khong (?:muon |can )?huy|co the huy|neu huy|hoi (?:ve )?huy)\b", folded
+    ):
+        return False
     return bool(
         re.search(
             r"^thoi\b(?! gian| han)|\b(?:khong (?:doi|hoan|can|muon (?:doi|hoan)) nua|huy (?:yeu cau|phieu|di|giup)|"

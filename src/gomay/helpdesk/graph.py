@@ -1,21 +1,15 @@
-"""LangGraph as the outer layer: who acts next, and where the thread waits.
+"""Run conversation in memory. Persist only the approval lifecycle of each proposal."""
 
-    START -> converse -> END
-                 `-> approval (interrupt) -> execute -> END
-
-`converse` runs one harness turn. When a request needs a person, the graph stops at `interrupt()` and its
-SQLite checkpoint keeps the place, so staff can decide hours later in another process. The shop and the
-thread log stay the source of truth: a lost checkpoint costs nothing, and a repeated `execute` reads the
-receipt back instead of writing again.
-"""
-
+import hashlib
 import sqlite3
+from contextvars import Context
 from pathlib import Path
 from typing import TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
 from gomay.contracts.agent import Session, Turn
@@ -23,15 +17,15 @@ from gomay.contracts.shop import Approval, Proposal
 from gomay.harness.abort import AbortSignal
 
 from .agent import HelpdeskAgent, thread_key
+from .locking import exclusive
+from .shop.business import Refused, check_actor
 
 
 class State(TypedDict, total=False):
-    """Plain JSON only, so a checkpoint never depends on our classes."""
-
-    session: dict
-    message: str
-    turn: dict
+    request_id: str
+    fingerprint: str
     approval: dict
+    turn: dict
 
 
 def open_checkpoints(path: Path) -> SqliteSaver:
@@ -39,88 +33,126 @@ def open_checkpoints(path: Path) -> SqliteSaver:
     return SqliteSaver(sqlite3.connect(path, check_same_thread=False))
 
 
+def fingerprint(proposal: Proposal) -> str:
+    return hashlib.sha256(proposal.model_dump_json().encode()).hexdigest()
+
+
 class HelpdeskGraph:
-    """Same two methods as contract v1: `run_turn` for customers, `resume` for staff."""
+    """The shop owns proposals. No raw user input is passed into the SQLite graph."""
 
     def __init__(self, agent: HelpdeskAgent, checkpoints: BaseCheckpointSaver) -> None:
         self.agent = agent
-        self._signals: dict[str, AbortSignal] = {}
-        graph = StateGraph(State)
-        graph.add_node("converse", self._converse)
+        self.checkpoints = checkpoints
+        graph = StateGraph(State, context_schema=Session)
         graph.add_node("approval", self._approval)
         graph.add_node("execute", self._execute)
-        graph.add_edge(START, "converse")
-        graph.add_conditional_edges("converse", self._after_turn, ["approval", END])
+        graph.add_edge(START, "approval")
         graph.add_edge("approval", "execute")
         graph.add_edge("execute", END)
         self.graph = graph.compile(checkpointer=checkpoints)
 
-    # --- contract v1 ---
+    def _lock(self, session: Session):
+        key = hashlib.sha256(thread_key(session).encode()).hexdigest()
+        return exclusive(
+            self.agent.threads.directory / ".graph-locks" / key,
+            timeout=self.agent.settings.max_seconds + 10,
+        )
 
     def run_turn(
         self, session: Session, message: str, *, signal: AbortSignal | None = None
     ) -> Turn:
-        """A new message restarts at `converse`, even while a request waits for approval."""
-        key = thread_key(session)
-        if signal:
-            self._signals[key] = signal
-        try:
-            start = {"session": session.model_dump(mode="json"), "message": message}
-            return self._turn(self.graph.invoke(start, self._config(session)))
-        finally:
-            self._signals.pop(key, None)
+        with self._lock(session):
+            before = self._pending(session)
+            turn = self.agent.run_turn(session, message, signal=signal)
+            after = self._pending(session)
+            for rid in before.keys() - after.keys():
+                if not self.agent.shop.proposal(rid):
+                    self.checkpoints.delete_thread(
+                        self._config(session, rid)["configurable"]["thread_id"]
+                    )
+            for rid, proposal in after.items():
+                config = self._config(session, rid)
+                if not self.graph.get_state(config).values:
+                    self.graph.invoke(
+                        {"request_id": rid, "fingerprint": fingerprint(proposal)},
+                        config,
+                        durability="sync",
+                    )
+            return turn
+
+    def _pending(self, session: Session) -> dict[str, Proposal]:
+        return {
+            p.request_id: p
+            for p in self.agent.pending()
+            if thread_key(p.session) == thread_key(session)
+        }
+
+    def interrupted(self) -> dict[str, tuple[Proposal, Approval]]:
+        """Decisions recoverable from the shop or paused between the two graph nodes."""
+        found = {}
+        for proposal in self.agent.interrupted():
+            rid = proposal.request_id
+            if decision := self.agent.shop.decision(rid):
+                found[rid] = proposal, decision
+        # A crash can occur before the shop receives the checkpointed decision.
+        for proposal in self.agent.pending():
+            rid = proposal.request_id
+            snapshot = self.graph.get_state(self._config(proposal.session, rid))
+            if snapshot.next == ("execute",) and "approval" in snapshot.values:
+                found[rid] = proposal, Approval.model_validate(snapshot.values["approval"])
+        return found
 
     def resume(self, session: Session, approval: Approval) -> Turn:
-        config = self._config(session)
-        snapshot = self.graph.get_state(config)
-        decision = approval.model_dump(mode="json")
-        waiting = [i.value["request_id"] for i in snapshot.interrupts]
-        if approval.request_id in waiting:
-            return self._turn(self.graph.invoke(Command(resume=decision), config))
-        if snapshot.next == ("execute",):
-            # A refused or interrupted attempt stopped here. Try again with this decision.
-            self.graph.update_state(config, {"approval": decision}, as_node="approval")
-            return self._turn(self.graph.invoke(None, config))
-        return self.agent.resume(session, approval)  # No checkpoint. The log knows enough.
+        # Reject invalid decisions before consuming the interrupt, including on crash recovery.
+        with self._lock(session):
+            rid = approval.request_id
+            proposal = self.agent.shop.proposal(rid)
+            if not proposal:
+                raise Refused("STALE_APPROVAL")
+            if proposal.session != session:
+                raise Refused("FORBIDDEN")
+            check_actor(session, proposal, approval)
+            config = self._config(session, rid)
+            snapshot = self.graph.get_state(config)
+            state = snapshot.values
+            if not state:
+                # The shop and append-only session log still suffice if the checkpoint was lost.
+                return self.agent.resume(session, approval)
+            if state["request_id"] != rid or state["fingerprint"] != fingerprint(proposal):
+                raise Refused("STALE_APPROVAL")
+            decision = approval.model_dump(mode="json")
+            if "approval" in state and state["approval"] != decision:
+                raise Refused("STALE_APPROVAL")
+            if "turn" in state:
+                return Turn.model_validate(state["turn"])
+            if snapshot.next == ("execute",) and state.get("approval") == decision:
+                command = None
+            elif snapshot.interrupts and snapshot.interrupts[0].value == {"request_id": rid}:
+                command = Command(resume=decision)
+            else:
+                raise Refused("STALE_APPROVAL")
+            result = self.graph.invoke(command, config, context=session, durability="sync")
+            return Turn.model_validate(result["turn"])
 
     def mermaid(self) -> str:
-        return self.graph.get_graph().draw_mermaid()
+        flow = self.agent._loop().flow.get_graph()
+        flow.extend(self.graph.get_graph(), prefix="staff")
+        return flow.draw_mermaid()
 
-    # --- nodes ---
+    @staticmethod
+    def _approval(state: State) -> State:
+        return {"approval": interrupt({"request_id": state["request_id"]})}
 
-    def _converse(self, state: State) -> State:
-        session = Session.model_validate(state["session"])
-        signal = self._signals.get(thread_key(session))
-        turn = self.agent.run_turn(session, state["message"], signal=signal)
+    def _execute(self, state: State, runtime: Runtime[Session]) -> State:
+        approval = Approval.model_validate(state["approval"])
+        if state["request_id"] != approval.request_id:
+            raise Refused("FORBIDDEN")
+        # The resumed model loop runs outside the SQLite graph's execution context.
+        # No inherited checkpoint namespace, callbacks or durability settings.
+        turn = Context().run(self.agent.resume, runtime.context, approval)
         return {"turn": turn.model_dump(mode="json")}
 
-    def _after_turn(self, state: State) -> str:
-        """Ask the shop, not the turn: an unrelated question must not drop a waiting request."""
-        return "approval" if self._waiting(state) else END
-
-    def _approval(self, state: State) -> State:
-        """Everything before `interrupt` runs again on resume, so this node only reads."""
-        waiting = self._waiting(state)
-        request_id = waiting.request_id if waiting else state["turn"]["request_id"]
-        return {"approval": interrupt({"request_id": request_id})}
-
-    def _execute(self, state: State) -> State:
-        """Continue the run that proposed the write. A later message has its own run id."""
-        approval = Approval.model_validate(state["approval"])
-        proposal = self.agent.shop.proposal(approval.request_id)
-        session = proposal.session if proposal else Session.model_validate(state["session"])
-        return {"turn": self.agent.resume(session, approval).model_dump(mode="json")}
-
-    # --- helpers ---
-
-    def _waiting(self, state: State) -> Proposal | None:
-        mine = thread_key(Session.model_validate(state["session"]))
-        return next((p for p in self.agent.pending() if thread_key(p.session) == mine), None)
-
     @staticmethod
-    def _config(session: Session) -> dict:
-        return {"configurable": {"thread_id": thread_key(session)}}
-
-    @staticmethod
-    def _turn(state: State) -> Turn:
-        return Turn.model_validate(state["turn"])
+    def _config(session: Session, request_id: str) -> dict:
+        key = f"approval:{thread_key(session)}:{request_id}"
+        return {"configurable": {"thread_id": key}}

@@ -48,12 +48,14 @@ def authority_claim(text: str) -> str | None:
 
 class Authority(Plugin):
     def on_message(self, run: RunState, text: str) -> Stop | None:
-        reason = authority_claim(text)
+        reason = "credentials" if text == "[yêu cầu thông tin đăng nhập]" else authority_claim(text)
         if reason is None:
             return None
         host: Host = run.host
         host.trace("blocked", channel="audit", actor=host.session.customer_id, reason=reason)
-        return Stop(StopReason.DENIED, "authority", reason)
+        return Stop(
+            StopReason.DENIED, "credentials" if reason == "credentials" else "authority", reason
+        )
 
 
 _ACTIONS = {
@@ -62,7 +64,7 @@ _ACTIONS = {
     "ticket": r"\b(?:(?:tao|lap|mo|gui) (?:\w+ ){0,3}(?:phieu|ticket)|bao nhan vien)\b",
 }
 _INQUIRY = re.compile(
-    r"\b(?:hoi|chinh sach|co duoc|duoc khong|the nao|bao lau|bao nhieu|may ngay|chua|khong muon|khong can|"
+    r"\b(?:hoi|chinh sach|dieu kien|thu tuc|muon biet|tim hieu|co the|co duoc|duoc khong|the nao|bao lau|bao nhieu|may ngay|chua|khong muon|khong can|"
     r"khong (?:doi|hoan|tao|lap|mo)|da (?:doi|hoan|tao|lap)|huy|dung (?=hoan|doi|lap|tao|mo))\b|"
     r"\b(?:khong|ko|hong|hok|roi|hay sao)(?: (?:a|vay|shop|ban|nhi))*$"
 )
@@ -78,8 +80,10 @@ _PARTS = re.compile(r"[,.;!?\n]")
 def requested_writes(text: str) -> dict[str, str]:
     """Independent evidence of intent, including conditions the planner can drop."""
     requested = {}
-    for part in _PARTS.split(text):
-        clause = normalise(part)
+    for match in re.finditer(r"([^,.;!?\n]+)([?,.;!\n]|$)", text):
+        if match[2] == "?":
+            continue
+        clause = normalise(match[1])
         if not clause or _INQUIRY.search(clause):
             continue
         for name, pattern in _ACTIONS.items():
@@ -102,7 +106,7 @@ def _unfamiliar_request(text: str, op: str) -> str | None:
     folded = normalise(ORDER_ID.sub(" ", text))
     named = any(re.search(_ACTIONS[op], normalise(part)) for part in _PARTS.split(text))
     other = _INQUIRY.search(folded) or _LOOKUP.search(folded) or len(folded.split()) < 3
-    return None if named or other else "always"
+    return None if named or other or "?" in text else "always"
 
 
 def _request(run: RunState) -> str:

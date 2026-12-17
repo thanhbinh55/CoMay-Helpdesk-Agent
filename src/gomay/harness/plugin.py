@@ -14,7 +14,7 @@ from gomay.models.base import ModelClient, ModelError
 from .abort import AbortSignal
 from .session import Session
 from .tools import Tool, ToolResult
-from .types import Usage
+from .types import ToolCall, Usage
 
 
 class StopReason(str, Enum):
@@ -79,6 +79,7 @@ class RunState:
     deadline: float | None = None
     step: int = 0
     allow_tools: bool = True
+    required_reads: list[ToolCall] = field(default_factory=list)
     questions: list[str] = field(default_factory=list)
     calls: list[CallRecord] = field(default_factory=list)
 

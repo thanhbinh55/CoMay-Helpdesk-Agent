@@ -5,13 +5,15 @@ reason. A second failure ends in a handoff, and the wrong text is never sent. `g
 module D plugs in through `verifier` once it accepts paraphrased claims.
 """
 
+import json
 import re
 from collections.abc import Callable, Iterable
 from decimal import Decimal
 
 from gomay.contracts.quality import Claim, Draft, Failure, Verdict
-from gomay.contracts.shop import OperationResult, OrderResult, StockResult
+from gomay.contracts.shop import OperationResult, OrderResult, SearchResult, StockResult
 from gomay.harness.plugin import Plugin, Retry, RunState, Stop, StopReason
+from gomay.harness.types import ToolCall
 from gomay.knowledge.concepts import find_concepts
 from gomay.knowledge.rules import RETURN_RULES
 from gomay.knowledge.safety import TOOL_NAMES
@@ -299,6 +301,46 @@ def _check_writes(host, folded, claim, receipts, fail):
         fail("handoff", "chỉ hệ thống xác nhận chuyển nhân viên", claim)
 
 
+def refund_advice(host: Host, text: str) -> str:
+    """Back a personal refund inquiry with fresh data, even when the model merely offers a write."""
+    request_id, order_id = host.refund_inquiry
+    order = next(
+        (
+            r.data
+            for r in reversed(host.evidence)
+            if isinstance(r, OrderResult) and r.data.order_id == order_id
+        ),
+        None,
+    )
+    policy = next(
+        (
+            p
+            for r in host.evidence
+            if isinstance(r, SearchResult)
+            for p in r.data
+            if p.chunk_id == "hoan-tien#1" and p.version == RETURN_RULES.version
+        ),
+        None,
+    )
+    pending = f"Yêu cầu đổi hàng {request_id} vẫn đang chờ duyệt."
+    if not order or not policy:
+        return f"Mình chưa xác minh được điều kiện hoàn tiền. {pending}"
+    if (
+        request_id in text
+        and order_id in text
+        and "[hoan-tien#1]" in text
+        and _ELIGIBLE.search(normalise(text))
+        and "quan ly duyet" in normalise(text)
+    ):
+        return text
+    eligible = return_check(order, host.session.as_of)["eligible"]
+    status = "đủ" if eligible else "chưa đủ"
+    return (
+        f"Đơn {order_id} {status} điều kiện để bạn đề nghị hoàn tiền. "
+        f"{policy.content} [{policy.chunk_id}] Việc hoàn tiền cần quản lý duyệt. {pending}"
+    )
+
+
 class AnswerCheck(Plugin):
     """Code checks first, then the optional verifier of module D, then the optional reviewer."""
 
@@ -318,6 +360,28 @@ class AnswerCheck(Plugin):
 
     def on_final(self, run: RunState, text: str) -> Stop | Retry | None:
         host: Host = run.host
+        # A premature answer may be entirely fabricated. Collect missing evidence once,
+        # before spending the one permitted wording correction on the grounded draft.
+        triage = host.triage
+        if (
+            run.allow_tools
+            and triage
+            and triage.intent == "order_status"
+            and triage.order_id
+            and any(s.op == "read_order" and s.when == "always" for s in triage.steps)
+            and not any(c.name == "get_order_status" for c in run.calls)
+        ):
+            run.required_reads.append(
+                ToolCall(
+                    f"order-{run.session.turn}",
+                    "get_order_status",
+                    json.dumps({"order_id": triage.order_id}),
+                )
+            )
+            return Retry("Bỏ câu trả lời vừa rồi. Chỉ dùng trạng thái từ lần tra đơn bên dưới.")
+        original = text
+        if host.refund_inquiry:
+            text = refund_advice(host, text)
         draft = build_draft(text, [r.call_id for r in host.evidence])
         # History identifies an order. It cannot prove a status, a price or a write.
         turn = run.session.turn
@@ -345,11 +409,14 @@ class AnswerCheck(Plugin):
         )
         host.trace("verifier_check", decision=decision, rules=rules)
         if not failures:
+            if original != text:
+                return Stop(StopReason.COMPLETED, "refund_advice", answer=text)
             return None
         if decision == "handoff":
             self.rejected += failures
             return Stop(StopReason.NEEDS_HUMAN, "unverified_answer", "; ".join(rules))
         self.rejected = failures
+        run.allow_tools = False  # Only wording may change after a rejected draft.
         reasons = "; ".join(f"câu “{f.seen}” sai vì cần {f.expected}" for f in failures)
         return Retry(
             f"Câu trả lời chưa được gửi: {reasons}. Viết lại ngắn hơn: bỏ hẳn các câu vừa nêu, giữ các câu còn lại. "

@@ -3,16 +3,16 @@
 Một agent harness hoàn chỉnh viết bằng Python, chạy được trợ lý cửa hàng từ đầu đến cuối: hiểu yêu cầu, nhớ khách, tìm chính sách có nguồn, sửa lỗi
 bàn phím nhiều lượt, lập phiếu, đổi và hoàn hàng có người duyệt, bàn giao cho nhân viên.
 
-Harness nằm trong thư mục mới và dùng nguyên [hợp đồng v1](../team/CONTRACT.md). LangGraph điều phối bên ngoài, harness chạy bên trong mỗi lượt. Code của các thành viên khác không bị sửa.
+Harness dùng [hợp đồng v1](../team/CONTRACT.md). LangGraph điều phối vòng lặp trong từng lượt và quản lý phê duyệt riêng cho từng phiếu.
 
 ## Chạy thử
 
-Cần Python 3.11, [uv](https://docs.astral.sh/uv/) và một khóa model trong `.env` (xem `.env.example`).
+Cần Python 3.11 và [uv](https://docs.astral.sh/uv/). Khi dùng model thật, đặt khóa trong `.env` theo `.env.example`. Để thử với dữ liệu mẫu mà không gọi model, thêm `--offline` sau `chat`, `ask` hoặc `staff`.
 
 ```bash
 uv sync --locked
 uv run python -m gomay.helpdesk seed
-uv run python -m gomay.helpdesk chat --customer C01 --steps
+uv run python -m gomay --as-of 2026-12-17T09:00 chat --customer C01 --steps
 ```
 
 | Việc | Lệnh, viết sau `uv run python -m gomay.helpdesk` |
@@ -29,7 +29,7 @@ uv run python -m gomay.helpdesk chat --customer C01 --steps
 | Đối chiếu truy xuất của hai bản đo | `compare runs/<base> runs/<rerank>` |
 
 Tham số chung đặt **trước** tên lệnh: `--mcp` gọi cửa hàng qua MCP, `--as-of 2026-12-17T09:00` đặt giờ giả lập, `--variant base` tắt xếp hạng lại.
-Dữ liệu demo lấy mốc 17/12/2026, nên dùng `--as-of` nếu chạy sau ngày đó. Vai trò nhân viên lấy từ `data/helpdesk/staff.json`, không khai bằng tham số được.
+Dữ liệu demo lấy mốc 17/12/2026, nên dùng `--as-of` nếu chạy sau ngày đó. Vai trò nhân viên lấy từ `data/helpdesk/staff.json`. Đặt [mật khẩu cho từng nhân viên](../../README.md#chạy-hội-thoại) trước khi dùng lệnh staff.
 
 ### Kịch bản quay cảnh chính sách (B4)
 
@@ -66,24 +66,27 @@ flowchart TD
 
 Model chỉ quyết định ở ô "Model đề xuất", "Triage" và "reviewer". Các ô còn lại là code.
 
-## LangGraph điều phối bên ngoài
+## Hai đồ thị LangGraph
 
-[`graph.py`](../../src/gomay/helpdesk/graph.py) giữ câu trả lời cho hai câu hỏi: ai làm bước tiếp theo, và thread đang dừng ở đâu. Harness lo mọi việc bên trong một lượt.
+[AgentLoop](../../src/gomay/harness/loop.py) chạy trong bộ nhớ. Từng node thực hiện một bước của vòng lặp. [HelpdeskGraph](../../src/gomay/helpdesk/graph.py) ghi checkpoint ở ranh giới phê duyệt.
 
 ```mermaid
 flowchart LR
-    S((Bắt đầu)) --> C["converse<br/>một lượt harness"]
-    C -- không có gì chờ --> E((Kết thúc))
-    C -- có yêu cầu chờ duyệt --> A["approval<br/>interrupt()"]
-    A -- nhân viên quyết định --> X["execute<br/>ghi và đối soát"] --> E
+    C[converse] --> D[decide]
+    D --> T[tools] --> C
+    D --> V[check]
+    V -->|Sửa lời đáp| R[revise] --> C
+    V -->|Đạt| E[Trả lời]
+    V -->|Sai lần hai| H[Chờ nhân viên]
+    T -->|Đề xuất cố định| A[approval]
+    A -->|interrupt và resume| X[execute]
+    X -->|Được duyệt| G[Ghi và đối soát]
 ```
 
-- Checkpoint lưu bền bằng SQLite trong `graph.db`, nên tắt máy khi đang chờ duyệt vẫn chạy tiếp đúng chỗ.
-- Khách nhắn câu khác trong lúc chờ thì graph quay lại `converse`, yêu cầu cũ vẫn chờ. Khách đổi ý thì yêu cầu bị hủy và không còn gì để duyệt.
-- Sai quyền không làm mất yêu cầu. Sập giữa lúc ghi thì `execute` chạy lại, đọc biên nhận trước nên không ghi hai lần.
-- Cửa hàng và nhật ký thread vẫn là nguồn sự thật. Mất file checkpoint vẫn duyệt tiếp được.
-
-`App.graph` có đúng hai hàm của hợp đồng v1 là `run_turn` và `resume`, nên `Runtime` của A có thể gọi thẳng sang.
+- Phân loại và kiểm quyền chạy trước vòng lặp. Khi model trả lời trạng thái đơn mà bỏ qua bước tra cứu, harness gọi `get_order_status` rồi yêu cầu trả lời lại. Nếu khách hỏi về hoàn tiền trong lúc chờ đổi, harness tra lại đơn và chính sách. Khi bộ kiểm yêu cầu sửa lời đáp, model chỉ được dùng bằng chứng đã có.
+- Mỗi checkpoint đang chờ chứa mã phiếu và mã băm đề xuất. Tin nhắn khách chỉ được lưu trong nhật ký hội thoại sau khi lọc. Từ chối sai phiên hoặc sai quyền trước khi tiêu thụ interrupt.
+- Nếu tiến trình bị ngắt khi ghi, nhân viên ban đầu dùng `staff resume` với quyết định đã lưu. Khi mất checkpoint, ứng dụng đọc lại đề xuất từ cửa hàng và dùng nhật ký của phiên gốc để đối soát.
+- Các hàm `run_turn(session, message)` và `resume(session, approval)` thuộc `App.graph`. Lệnh chat, staff và eval dùng chung hai hàm này.
 
 ## Các lớp
 
@@ -113,7 +116,7 @@ flowchart LR
 | 2 · Ghi có thể hoàn tác | `create_ticket` | Nhân viên hoặc quản lý duyệt |
 | 3 · Ghi có hậu quả | `apply_return` | Chỉ quản lý duyệt, kiểm lại đơn, hạn, lỗi, tiền và tồn ngay trước khi ghi |
 
-## Kết quả nghiệm thu
+## Kết quả trước khi tích hợp nhánh A
 
 Đo ngày 17/12/2026 trên commit `6a78705` bằng model thật, dữ liệu mới cho mỗi lượt. Điểm lấy từ ảnh chụp cửa hàng, audit và trạng thái lượt, không lấy từ câu chữ.
 
@@ -137,7 +140,7 @@ Cách hiểu các số này:
 
 - Nhận ý định, giả danh và lời hứa dựa trên mẫu câu tiếng Việt nên vẫn có thể sót cách nói lạ. Lớp chặn cuối là người duyệt và bước kiểm lại của cửa hàng.
 - Khi bộ kiểm bác hai lần, khách được chuyển cho nhân viên dù câu trả lời có thể đúng.
-- CLI nhân viên lấy vai trò theo mã trong danh bạ, chưa có đăng nhập. Chỉ dùng cho demo.
+- Mật khẩu nhân viên và danh bạ là dữ liệu cục bộ của bản demo. Quyền truy cập thư mục chạy do hệ điều hành quản lý.
 - Trợ lý không tự nhắn lại. Khách cần mở lại hội thoại để thấy kết quả duyệt hoặc tin của nhân viên.
 
 ## Ghép với phần của nhóm

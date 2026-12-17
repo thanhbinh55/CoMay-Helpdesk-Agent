@@ -1,24 +1,68 @@
-from gomay.contracts.agent import Session, Step, Triage
+"""Standalone contract v1 adapter over the helpdesk model and triage schema."""
+
+from collections.abc import Callable
+
+from gomay.contracts.agent import Session, Triage
 from gomay.contracts.knowledge import Fact
+from gomay.harness.privacy import redact
+from gomay.helpdesk.offline import classify_sample
+from gomay.helpdesk.prompts import TRIAGE
+from gomay.helpdesk.triage import ground, take_phone
+from gomay.models.config import model_from_env
+from gomay.models.structured import ModelCall
 
 DEMO_MESSAGE = "Đơn GM1024 bị lỗi phím cách. Còn KB68 thì đổi giúp mình. Nếu hết, mình có được hoàn tiền không?"
 
 
+class InvalidPlan(ValueError):
+    """The model exhausted its structured-output retries."""
+
+
 def model_call(purpose: str, payload: dict) -> dict:
-    raise NotImplementedError("A1 · Nối model chung và tính ngân sách.")
+    return ModelCall(model_from_env())(purpose, payload)
 
 
-def plan(session: Session, message: str, facts: list[Fact], history: list[dict]) -> Triage:
-    # TODO(A1): replace the fixed demo input with validated model output and retries.
-    if message != DEMO_MESSAGE:
-        raise NotImplementedError("A1 · Demo chỉ nhận câu hỏi mẫu X02.")
-    return Triage(
-        intent="return_request",
-        order_id="GM1024",
-        phone=None,
-        sku="KB68",
-        steps=[
-            Step(when="in_stock", op="exchange"),
-            Step(when="out_of_stock", op="explain_refund"),
-        ],
-    )
+def plan(
+    session: Session,
+    message: str,
+    facts: list[Fact],
+    history: list[dict],
+    *,
+    model: Callable[[str, dict], dict] | None = None,
+) -> Triage:
+    text, phone = take_phone(message)
+    text = redact(text)
+    dialog = [
+        {"role": m["role"], "content": redact(m["content"])}
+        for m in history[-8:]
+        if m["role"] in ("user", "assistant")
+    ]
+    if model is None:
+        task = classify_sample(text)
+    else:
+        payload = {
+            "task": TRIAGE,
+            "output": Triage.model_json_schema(),
+            "message": text,
+            "history": dialog,
+            "facts": [
+                {"key": f.key, "value": redact(f.value), "date": f.date.isoformat()}
+                for f in facts
+                if f.active
+                and f.customer_id == session.customer_id
+                and f.date <= session.as_of.date()
+                and f.key in {"switch_pref", "layout_pref", "keyboard_model", "connection_pref"}
+            ],
+        }
+        for _ in range(3):
+            try:
+                task = Triage.model_validate(model("triage", payload))
+                break
+            except (ValueError, RuntimeError) as error:
+                if isinstance(error, RuntimeError) and not str(error).endswith(": bad_output"):
+                    raise
+                payload["correction"] = "Trả đúng một JSON, đủ các trường theo schema."
+        else:
+            raise InvalidPlan("Model trả sai cấu trúc 3 lần.")
+    said = [m["content"] for m in dialog if m["role"] == "user"]
+    return ground(task, "\n".join([*said, text])).model_copy(update={"phone": phone})

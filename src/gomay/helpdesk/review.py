@@ -33,7 +33,7 @@ class Reviewer:
             and not (host.receipts and not r.ok and r.error in ("WRITE_UNKNOWN", "TIMEOUT"))
         ]
         checks = [
-            return_check(r.data, host.session.as_of)
+            {"order_id": r.data.order_id, **return_check(r.data, host.session.as_of)}
             for r in host.evidence
             if isinstance(r, OrderResult)
         ]
@@ -46,6 +46,7 @@ class Reviewer:
             },
             "data": {
                 "question": " ".join(run.questions),
+                "waiting_approval": run.context.get("waiting_approval", []),
                 "draft": draft.message,
                 "policies": {p.chunk_id: p.content for p in host.passages.values()},
                 "tool_results": evidence,

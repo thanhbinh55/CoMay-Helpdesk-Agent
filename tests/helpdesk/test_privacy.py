@@ -11,7 +11,7 @@ from gomay.models.structured import ModelCall
 from .scripts import app_at, plan
 
 PHONE = "0901234567"
-SECRET = "sk-ExamplePrivateToken000"
+SECRET = "sk-" + "ExamplePrivateToken000"
 TOKEN = "Bearer FakeTokenOnly123"
 
 
