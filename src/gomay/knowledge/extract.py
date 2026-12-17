@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import safety
-from .text import find_skus, fold, normalise
+from .text import find_skus, fold, normalise, sentences
 
 ModelCall = Callable[[str, dict], dict]
 
@@ -79,15 +79,15 @@ class _Suggestion(BaseModel):
         return self
 
 
-def _assist(message: str, model_call: ModelCall) -> Extraction:
+def _assist(clean: str, original: str, model_call: ModelCall) -> Extraction:
     try:
-        output = model_call("memory_extract", {"message": message})
+        output = model_call("memory_extract", {"message": clean})
         if output == {}:
             return Extraction()
         if not isinstance(output, dict):
             return Extraction(refusal="invalid_model_output")
         item = _Suggestion.model_validate(output)
-        if item.evidence not in message:
+        if item.evidence not in clean or item.evidence not in original:
             return Extraction(refusal="invalid_model_output")
         return Extraction(explicit=True, preferences={item.key: item.value})
     except Exception:
@@ -191,23 +191,27 @@ def _preference(text: str) -> tuple[str, str] | None:
     return None
 
 
-def extract(message: str, model_call: ModelCall | None = None) -> Extraction:
-    """Parse intentions without consulting the database or sending customer IDs to a model."""
-    if safety.find_private(message):
-        return Extraction(refusal="private")
-    if safety.find_instruction(message):
-        return Extraction(refusal="instruction")
-    shown = safety.visible(message)
-    text = _normalise(shown)
-    if _OPT_OUT.search(text):
-        return Extraction(refusal="opt_out")
+def _clauses(sentence: str) -> list[str]:
     clauses = re.split(
         r"[,;.:!\n]+|\b(?:nhung|va|ma (?=gio|thich))\b|(?<= nua) (?=thich )",
-        fold(shown).replace("%", " phan tram "),
+        fold(sentence).replace("%", " phan tram "),
     )
     parts = [_normalise(c) for c in clauses]
-    if re.search(r"""[?'"“”‘’«»]""", shown) or any(_NOT_FACT.search(p) for p in parts):
-        return Extraction(refusal="not_fact")
+    parts[0] = re.sub(r"^a(?: |$)", "", parts[0])
+    return [re.sub(r"^(?:ban|shop) oi ", "", p) for p in parts]
+
+
+def _drop_reason(sentence: str, parts: list[str]) -> str | None:
+    if safety.find_private(sentence):
+        return "private"
+    if safety.find_instruction(sentence):
+        return "instruction"
+    if re.search(r"""[?'"“”‘’«»]""", sentence) or any(_NOT_FACT.search(p) for p in parts):
+        return "not_fact"
+    return None
+
+
+def _apply_sentence(result: Extraction, text: str, parts: list[str]) -> None:
     if request := _FORGET.match(text):
         target = request[1]
         keys = topics(target)
@@ -215,10 +219,11 @@ def extract(message: str, model_call: ModelCall | None = None) -> Extraction:
             keys.add("keyboard_model")
         if _ALL.fullmatch(target):
             keys = set(_TOPICS)
-        return Extraction(forget=dict.fromkeys(sorted(keys)))
+        for key in sorted(keys):
+            result.preferences.pop(key, None)
+            result.forget[key] = None
+        return
 
-    parts = [re.sub(r"^(?:ban|shop) oi ", "", p) for p in parts]
-    result = Extraction(explicit=any(_CONSENT.search(part) for part in parts))
     negative = False
     for part in parts:
         body = " ".join(_CONSENT.sub(" ", part).split())
@@ -239,11 +244,37 @@ def extract(message: str, model_call: ModelCall | None = None) -> Extraction:
         else:
             result.preferences[key] = value
 
-    # Replacing a value is one change, so it cannot accidentally revoke update consent.
+
+def extract(message: str, model_call: ModelCall | None = None) -> Extraction:
+    """Only retained sentences can supply consent, facts or model input."""
+    result = Extraction()
+    kept = []
+    dropped = None
+    for sentence in sentences(safety.visible(message)):
+        text = _normalise(sentence)
+        # An opt-out overrides the whole message, even in a sentence we would drop.
+        if _OPT_OUT.search(text):
+            return Extraction(refusal="opt_out")
+        parts = _clauses(sentence)
+        if reason := _drop_reason(sentence, parts):
+            dropped = dropped or reason
+            continue
+        if any(_CONSENT.search(part) for part in parts):
+            result.explicit = True
+        kept.append((sentence, text, parts))
+
+    # Consent can follow a preference in a separate sentence.
+    for _, text, parts in kept:
+        _apply_sentence(result, text, parts)
     for key in result.preferences:
         result.forget.pop(key, None)
-    if result.preferences or result.forget or not result.explicit or model_call is None:
+    if result.preferences or result.forget:
         return result
-    if re.search(r"\b(khong|chang|het thich|ghet|quen|xoa)\b", text):
-        return result
-    return _assist(message, model_call)
+
+    if result.explicit and model_call is not None:
+        clean = " ".join(sentence for sentence, _, _ in kept)
+        if not re.search(r"\b(khong|chang|het thich|ghet|quen|xoa)\b", _normalise(clean)):
+            result = _assist(clean, message, model_call)
+    if not result.preferences and not result.refusal:
+        result.refusal = dropped
+    return result
