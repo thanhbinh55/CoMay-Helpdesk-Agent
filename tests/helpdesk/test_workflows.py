@@ -4,9 +4,23 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from gomay.helpdesk.desk import DeskError, StaffDesk
+from gomay.models.base import ModelError
 from gomay.models.scripted import call, say
 
-from .scripts import ORDER, POLICY, QUESTION, app_at, lookup, plan, results, search
+from .scripts import (
+    ORDER,
+    PASS,
+    POLICY,
+    QUESTION,
+    REFUND,
+    app_at,
+    approval,
+    lookup,
+    plan,
+    results,
+    returns,
+    search,
+)
 
 
 def test_X04_mcp_disconnect_cannot_read_directly(tmp_path, session):
@@ -107,3 +121,22 @@ def test_X06_invalid_json_stops_and_missing_order_asks(tmp_path, session):
     second = app.agent.run_turn(session, "Đơn mình đi đến đâu rồi")
     assert second.status == "NEED_INPUT" and "mã đơn" in second.message
     assert not results(app, session)
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        [say("Xong rồi nhé, bạn kiểm tra giúp mình."), PASS],
+        [say("Đã hoàn 900.000 đ, mã GD99."), say("Đã hoàn 900.000 đ, mã GD99.")],
+        [ModelError("server_error", "down")],
+    ],
+    ids=["forgets the code", "wrong twice", "model goes down"],
+)
+def test_proven_refund_is_always_reported_with_its_receipt(tmp_path, session, replies):
+    """The write succeeded. Whatever happens to the wording, the customer gets the facts."""
+    app = app_at(tmp_path, *returns(), *replies)
+    app.agent.run_turn(session, REFUND)
+    turn = app.agent.resume(session, approval(session))
+    assert turn.status == "DONE" and turn.request_id == "R24"
+    assert "890.000 đ" in turn.message and "GD24" in turn.message and "GD99" not in turn.message
+    assert app.agent.desk.cases() == [] and app.agent.interrupted() == []

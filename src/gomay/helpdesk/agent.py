@@ -394,6 +394,8 @@ class HelpdeskAgent:
     @staticmethod
     def _turn(result: RunResult, host: Host) -> Turn:
         status = "HUMAN_PENDING" if host.write_unknown else STATUS[result.stop.reason]
+        if host.receipts and not host.write_unknown:
+            status = "DONE"  # The work is finished and proven, however the wording went.
         request_id = result.request_id if result.stop.code != "authority" else None
         receipts = [c.result.payload.get("receipt") for c in result.calls if c.writes]
         if request_id is None and receipts and receipts[-1]:
@@ -417,6 +419,11 @@ class HelpdeskAgent:
                 "write_unknown",
                 f"Mình chưa xác minh được kết quả của yêu cầu {host.write_unknown} nên đã ngừng mọi thao tác ghi.",
             )
+        if host.receipts:
+            # A verified transaction is never reported as a failure, not even when the model goes silent.
+            proof = " ".join(describe_receipt(r) for r in host.receipts)
+            codes = all(r.record_id in (stop.answer or "") for r in host.receipts)
+            return stop.answer if codes else proof
         if stop.reason is StopReason.NEEDS_HUMAN:
             return self._hand_off(run, stop.code, stop.answer or SORRY[stop.reason])
         if stop.answer:
@@ -481,6 +488,16 @@ def _key(session: Session) -> str:
         quote(log_id(value), safe="").replace(".", "%2E")
         for value in (session.customer_id, session.thread_id)
     )
+
+
+def describe_receipt(receipt: Receipt) -> str:
+    order = f" cho đơn {receipt.order_id}" if receipt.order_id else ""
+    if receipt.action == "ticket":
+        return f"Đã mở phiếu hỗ trợ{order}. Mã phiếu {receipt.record_id}."
+    if receipt.action == "refund":
+        amount = f"{receipt.amount_vnd:,}".replace(",", ".")
+        return f"Đã hoàn {amount} đ{order}. Mã giao dịch {receipt.record_id}."
+    return f"Đã đổi {receipt.sku} cùng mã{order}. Mã giao dịch {receipt.record_id}."
 
 
 def _known_facts(host: Host) -> str:
