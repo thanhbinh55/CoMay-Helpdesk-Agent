@@ -32,7 +32,7 @@ from .shop.business import Refused, staff_directory
 
 DIM, BOLD, RESET = ("\033[2m", "\033[1m", "\033[0m") if sys.stdout.isatty() else ("", "", "")
 HELP = """/memory  xem điều shop đã nhớ     /forget KHÓA  xóa một sở thích
-/history  xem lại câu trả lời và kết quả duyệt\n/usage   số lượt, token và chi phí của phiên\n/case    trạng thái hỗ trợ\n/requests  phiếu chờ duyệt trong hội thoại\n/undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
+/source MÃ  tra văn bản hiện hành của nguồn đã trích\n/history  xem lại câu trả lời và kết quả duyệt\n/usage   số lượt, token và chi phí của phiên\n/case    trạng thái hỗ trợ\n/requests  phiếu chờ duyệt trong hội thoại\n/undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
 /help    xem lệnh                  /quit    thoát
 Nhắn thêm trong lúc trợ lý đang trả lời thì trợ lý đọc luôn. Ctrl-C dừng câu đang trả lời."""
 
@@ -226,6 +226,16 @@ def _command(app: App, session: Session, text: str) -> None:
         for event in app.agent.open_thread(session).events:
             if event.type == "turn.completed":
                 print(f"{event.turn} · {event.data['answer']}")
+
+    elif name == "/source":
+        ref = value.strip().strip("[]")
+        thread = app.agent.open_thread(session)
+        cited = any(f"[{ref}]" in e.data["answer"] for e in thread.of_type("turn.completed"))
+        if not cited or ref not in app.agent.policies.by_id:
+            print("Không có trích dẫn còn hiệu lực trong hội thoại.")
+        else:
+            chunk = app.agent.policies.open(ref)
+            print(f"[{ref}] {chunk.passage.content} · {chunk.source} · {chunk.passage.version}")
 
     elif name == "/forget":
         print("Đã xóa." if app.agent.memory.forget(session, value.strip()) else "Không có mục này.")

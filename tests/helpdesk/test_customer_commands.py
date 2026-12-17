@@ -52,3 +52,16 @@ def test_history_only_shows_final_answers_not_bad_drafts(tmp_path, session, caps
     _command(app, session, "/history")
     text = capsys.readouterr().out
     assert "7 ngày" in text and "30 ngày" not in text
+
+
+def test_source_resolves_only_refs_in_a_final_answer(tmp_path, session, capsys):
+    from gomay.models.scripted import call, say
+
+    from .scripts import PASS, POLICY, plan, search
+
+    app = app_at(tmp_path, plan("policy", "explain_policy"), call(search()), say(POLICY), PASS)
+    app.graph.run_turn(session, "Đổi hàng trong bao lâu?")
+    _command(app, session, "/source [doi-tra#1]")
+    assert "doi-tra.md" in capsys.readouterr().out
+    _command(app, session, "/source faq#1")
+    assert "Không có" in capsys.readouterr().out
