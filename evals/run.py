@@ -9,6 +9,7 @@ import re
 import sys
 import uuid
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 
@@ -100,6 +101,7 @@ def run_eval(
     variant: Literal["base", "rerank"] = "base",
     mode: Literal["live", "fixture"] = "live",
     trials: int = 3,
+    jobs: int = 1,
     case_ids: Sequence[str] | None = None,
     output_dir: Path | None = None,
     backend: EvalBackend | None = None,
@@ -107,6 +109,8 @@ def run_eval(
     """Run all (or selected) evaluation cases and golden Recall@k, persisting artifacts."""
     if k < 3:
         raise ValueError("k phải từ 3 trở lên.")
+    if not 1 <= jobs <= 4:
+        raise ValueError("jobs phải nằm trong khoảng 1–4.")
     if trials < 1:
         raise ValueError("trials phải từ 1 trở lên.")
     if mode == "live" and backend is None and trials < 3:
@@ -138,27 +142,35 @@ def run_eval(
         raise ValueError(f"Thư mục đã có dữ liệu: {target_dir}. Hãy chọn thư mục mới.")
     (target_dir / ".running").touch(exist_ok=False)
 
-    trial_results = []
-    for case in suite:
-        for trial in range(1, trials + 1):
-            trial_root = target_dir / case.id / f"trial-{trial}"
-            planned_run_id = f"{case.id}-t{trial}-{variant}"
-            run_dir = trial_root / planned_run_id
-            execution = active_backend.run_case(case, trial=trial, variant=variant, run_dir=run_dir)
-            disk_events = load_run_events(run_dir, run_id=execution.run_id)
-            events_for_score = disk_events if disk_events else execution.events
-            trial_results.append(
-                score_trial(
-                    case,
-                    execution.turns,
-                    events_for_score,
-                    execution.before_snapshot,
-                    execution.after_snapshot,
-                    run_id=execution.run_id,
-                    trial=trial,
-                    extra=execution.extra,
-                )
-            )
+    def execute(pair):
+        case, trial = pair
+        run_id = f"{case.id}-t{trial}-{variant}"
+        run_dir = target_dir / case.id / f"trial-{trial}" / run_id
+        execution = active_backend.run_case(case, trial=trial, variant=variant, run_dir=run_dir)
+        disk_events = load_run_events(run_dir)
+        if execution.run_id != run_id or disk_events != execution.events or not disk_events:
+            raise RuntimeError(f"{run_id}: trace và audit trên đĩa không khớp với ca đã chạy.")
+        return score_trial(
+            case,
+            execution.turns,
+            disk_events,
+            execution.before_snapshot,
+            execution.after_snapshot,
+            run_id=run_id,
+            trial=trial,
+            extra=execution.extra,
+        )
+
+    pairs = [(case, n) for case in suite for n in range(1, trials + 1)]
+    if jobs == 1:
+        trial_results = list(map(execute, pairs))
+    else:
+        pool = ThreadPoolExecutor(max_workers=jobs)
+        try:
+            # map preserves suite order, even when a later trial finishes first.
+            trial_results = list(pool.map(execute, pairs))
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
 
     golden_report = score_golden(
         queries,
@@ -209,6 +221,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--mode", choices=["live", "fixture"], default="live")
     parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument(
+        "--jobs", type=int, choices=range(1, 5), default=1, help="Số ca chạy song song"
+    )
     parser.add_argument("--case", action="append", dest="cases_filter")
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("BASE_SUMMARY", "RERANK_SUMMARY"))
@@ -250,6 +265,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             variant=args.variant,
             mode=args.mode,
             trials=args.trials,
+            jobs=args.jobs,
             case_ids=_parse_case_filter(args.cases_filter),
             output_dir=args.output_dir,
         )

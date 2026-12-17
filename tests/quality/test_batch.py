@@ -37,3 +37,34 @@ def test_model_outage_preserves_trace_but_cannot_publish_a_score(tmp_path, monke
     assert (tmp_path / ".running").exists()
     assert list(tmp_path.rglob("trace.jsonl"))
     assert not (tmp_path / "summary.json").exists()
+
+
+def test_parallel_trials_are_isolated_and_reported_in_suite_order(tmp_path):
+    _, summary = run_eval(
+        mode="fixture", trials=2, jobs=3, case_ids=["E01", "E04"], output_dir=tmp_path
+    )
+    assert [t["run_id"] for t in summary["trials"]] == [
+        "E01-t1-base",
+        "E01-t2-base",
+        "E04-t1-base",
+        "E04-t2-base",
+    ]
+    assert len(list(tmp_path.rglob("audit.jsonl"))) == 4
+    assert summary["totals"]["trials_passed"] == 4
+
+
+def test_missing_audit_on_disk_cannot_fall_back_to_memory(tmp_path, monkeypatch):
+    from evals.harness import FixtureBackend
+
+    backend = FixtureBackend()
+    original = backend.run_case
+
+    def lose_audit(*args, **kwargs):
+        result = original(*args, **kwargs)
+        (kwargs["run_dir"] / "audit.jsonl").unlink()
+        return result
+
+    monkeypatch.setattr(backend, "run_case", lose_audit)
+    with pytest.raises(RuntimeError, match="audit"):
+        run_eval(mode="fixture", backend=backend, trials=1, case_ids=["E01"], output_dir=tmp_path)
+    assert not (tmp_path / "summary.json").exists()
