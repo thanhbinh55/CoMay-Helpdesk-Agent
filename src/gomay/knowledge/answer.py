@@ -13,7 +13,7 @@ from gomay.contracts.base import ChunkId, Contract, Text
 from gomay.contracts.knowledge import Passage
 from gomay.contracts.quality import Claim, Draft
 
-from .concepts import find_concepts
+from .concepts import SYMPTOMS, find_concepts
 from .research import (
     SHAPE,
     Assessment,
@@ -51,14 +51,14 @@ _GLUE = frozenset(
 MAX_NEW_WORDS = 2
 
 
-class _Sentence(Contract):
+class Sentence(Contract):
     text: Text = Field(max_length=300)
     refs: list[ChunkId] = Field(min_length=1, max_length=2)
 
 
 class _Answer(Contract):
     supported: bool
-    sentences: list[_Sentence] = Field(max_length=3)
+    sentences: list[Sentence] = Field(max_length=3)
 
 
 def select(question: str, passages: list[Passage], limit: int = 2) -> list[Passage]:
@@ -142,7 +142,7 @@ def write_answer(question: str, passages: list[Passage], model_call: ModelCall) 
     if not reply.supported or not reply.sentences:
         return Draft(message=NOT_FOUND, claims=[], call_ids=[])
     sources = {p.chunk_id: p for p in passages}
-    if not all(_grounded(s, question, sources) for s in reply.sentences):
+    if not all(grounded(s, question, sources) for s in reply.sentences):
         return fallback
     return Draft(
         message=" ".join(
@@ -163,22 +163,35 @@ def _numbers(text: str) -> set[str]:
     return {n.replace(".", "").replace(",", "") for n in _NUMBER.findall(text)}
 
 
-def _grounded(sentence: _Sentence, question: str, sources: dict[str, Passage]) -> bool:
+def grounded(
+    sentence: Sentence,
+    question: str,
+    sources: dict[str, Passage],
+    *,
+    facts: str = "",
+    new_words: int = MAX_NEW_WORDS,
+) -> bool:
+    """Does the sentence follow from the passages it cites?
+
+    `facts` is verified tool data in words. With it, a sentence may also speak about this customer's order.
+    """
     if not set(sentence.refs) <= sources.keys() or "[" in sentence.text:
         return False
-    evidence = " ".join(sources[r].content for r in sentence.refs)
-    if find_instruction(sentence.text) or find_private(sentence.text):
+    evidence = " ".join([*(sources[r].content for r in sentence.refs), facts])
+    if find_private(sentence.text) or (not facts and find_instruction(sentence.text)):
         return False
     # Numbers must come from the source. Repeating the customer's "30 ngày" would confirm it.
     if not _numbers(sentence.text) <= _numbers(evidence):
         return False
     if not set(find_skus(sentence.text)) <= {*find_skus(evidence), *find_skus(question)}:
         return False
-    if _THIS_ORDER.search(normalise(sentence.text)):
+    if not facts and _THIS_ORDER.search(normalise(sentence.text)):
         return False
     # Quoting the 7-day return window as a warranty rule has the right number and the wrong topic.
     cited = {c for r in sentence.refs for c in covers(sources[r])}
-    if set(find_concepts(sentence.text)) - SHAPE - cited:
+    # A fault the customer described is background and needs no source of its own.
+    background = {*find_concepts(facts), *find_concepts(question, SYMPTOMS)}
+    if set(find_concepts(sentence.text)) - SHAPE - cited - background:
         return False
     new = set(words(sentence.text)) - set(words(evidence)) - set(words(question)) - _GLUE
-    return len(new) <= MAX_NEW_WORDS
+    return len(new) <= new_words
