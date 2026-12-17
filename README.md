@@ -22,7 +22,24 @@ uv run --locked python -m gomay demo --stock timeout
 uv run --locked python -m evals.run --check
 ```
 
-**Phạm vi hiện tại** · LangGraph chạy một tình huống mẫu với schema Pydantic, 3 đơn, 3 SKU, tìm kiếm từ khóa và kiểm trích dẫn nguyên văn. Demo trả `LIMITED`, chỉ đọc dữ liệu và ghi sự kiện trong bộ nhớ. Chưa nối model, bộ nhớ bền, duyệt ghi, MCP hay đo điểm. Các mục dưới mô tả thiết kế đích.
+Lệnh `demo` chỉ đọc 3 đơn và 3 SKU mẫu, trả `LIMITED`. Để thử hội thoại và phê duyệt, chạy từ thư mục gốc.
+
+```bash
+uv run --locked python -m gomay seed --profile demo
+uv run --locked python -m gomay chat --offline --customer C02 --message "Tra đơn GM1025"
+uv run --locked python -m gomay chat --offline --customer C01 --thread T1
+```
+
+**Dùng FIT-AI.** Tạo `.env` từ [.env.example](.env.example) khi chưa có file, điền `MODEL_API_KEY` và chạy `uv run --locked python -m gomay chat --customer C01`. CLI đọc `.env` trong thư mục hiện tại. Model mặc định trong file mẫu là `Qwen-27B`. Cờ `--offline` chọn bộ phân loại theo quy tắc. Gõ `/quit` để thoát.
+
+**Thử duyệt.** Đặt mật khẩu cục bộ riêng cho `GOMAY_STAFF_TOKEN` (S01) và `GOMAY_MANAGER_TOKEN` (M01) trong `.env`. Trong chat C01, nhập “Đổi KB75 bị lỗi trong đơn GM1026.” rồi mở terminal khác. Thay R24 trong ví dụ bằng mã phiếu nhận được.
+
+```bash
+uv run --locked python -m gomay staff list --actor M01
+uv run --locked python -m gomay staff reject R24 --actor M01
+```
+
+`approve` duyệt, `reject` từ chối, `revise` yêu cầu lập lại phiếu và `resume` tiếp tục quyết định đã ghi nếu tiến trình bị ngắt. S01 duyệt ticket, M01 duyệt được cả đổi và hoàn. CLI dùng [cửa hàng mẫu](src/gomay/agent/sample_shop.py) với mốc thời gian trong hợp đồng v1. Dữ liệu, lịch sử và checkpoint nằm ở `.local/gomay`. Đặt `GOMAY_STATE_DIR` sang thư mục mới rồi chạy `seed` để thử từ đầu.
 
 ## Một câu hỏi, hai ý định
 

@@ -22,7 +22,7 @@
 
   Thêm `staff`, checkpoint bền và `interrupt()` trước ghi. Nối C2/C3, kiểm kết quả với D2. E04 mở đúng một ticket. E07 khởi động lại vẫn từ chối đúng phiên. E06 đối soát trước khi thử lại. X02 không tự hoàn.
 
-- [ ] **A4** · `todo` · Kiểm tra bản nộp
+- [ ] **A4** · `blocked` · Kiểm tra bản nộp
 
   **Thứ tự** · Sau khi D3 chạy thử đủ 10 ca và nhóm sửa lỗi F1–F8, khóa SHA để D4 đo. Khi D4 có báo cáo và video, kiểm bản nộp từ clone sạch.
 
@@ -36,3 +36,5 @@ uv run --locked python -m gomay demo --stock timeout
 ```
 
 Thêm test E01, E02, E07 và X06 vào `tests/agent/`. Demo chỉ kiểm đường nối.
+
+**Kiểm tra A4** · Chạy `python3 scripts/check_submission.py` để kiểm commit HEAD từ clone sạch. Ghi lại SHA và kết quả trong PR. Khi D4 có hai bản đo, đối chiếu SHA trong manifest, số liệu README, trace, audit và liên kết video ≤ 180 giây.
