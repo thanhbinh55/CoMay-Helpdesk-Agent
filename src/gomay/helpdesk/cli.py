@@ -534,6 +534,16 @@ def evaluate(args) -> int:
     if unknown:
         raise ValueError(f"Mã ca không hợp lệ: {sorted(unknown)}")
     cases = [c for c in suite if not requested or c["id"] in requested]
+    if args.plan:
+        print(
+            f"{len(cases)} ca · {len(cases) * args.trials} lượt · {args.variant} · {args.jobs} luồng"
+        )
+        for case in cases:
+            print(
+                f"{case['id']} · {case['category']} · {case['expected']['status']} · {case['expected']['writes']} lần ghi dự kiến"
+            )
+        return 0
+
     model = model_from_env()
     jobs = [(case, trial) for case in cases for trial in range(1, args.trials + 1)]
 
@@ -647,6 +657,8 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("base", type=Path)
     command.add_argument("rerank", type=Path)
     command = add("eval", evaluate, "Chạy 10 ca nghiệm thu bằng model thật")
+    command.add_argument("--plan", action="store_true", help="Xem ca và số lượt trước khi gọi API")
+
     command.add_argument("--case", action="append")
     command.add_argument("--trials", type=int, default=3)
     command.add_argument("--jobs", type=int, default=3)

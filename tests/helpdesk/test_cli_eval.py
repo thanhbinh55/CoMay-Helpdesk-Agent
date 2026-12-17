@@ -20,3 +20,9 @@ def no_model(monkeypatch):
 )
 def test_invalid_selection_never_runs_paid_eval(args, no_model):
     assert cli.main(["eval", *args]) == 2
+
+
+def test_plan_previews_stable_subset_without_key(no_model, capsys):
+    assert cli.main(["eval", "--plan", "--case", "i01,E04", "--case", "E04", "--trials", "2"]) == 0
+    text = capsys.readouterr().out
+    assert "2 ca · 4 lượt" in text and text.count("E04") == 1 and "I01" in text
