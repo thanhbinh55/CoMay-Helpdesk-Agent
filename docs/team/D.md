@@ -6,11 +6,11 @@
 
 **Sở hữu** [quality/](../../src/gomay/quality/), [contracts/quality.py](../../src/gomay/contracts/quality.py), [evals/](../../evals/), [cases.json](../../cases.json), [runs/](../../runs/), `tests/{quality,contracts,integration}/`, CI, README và video.
 
-- [ ] **D1** · `todo` · Ghi sự kiện và chuẩn bị ca (F8)
+- [ ] **D1** · `review` · Ghi sự kiện và chuẩn bị ca (F8) · #2
 
   Trong `events.py`, ghi trace và audit JSONL theo run, số thứ tự và call_id. Tạo fixture theo cấu trúc Event v1 để kiểm lời gọi lỗi, lời gọi bị chặn và lọc bí mật, số điện thoại. Khi A2 tích hợp, nhận sự kiện tool từ C và sự kiện graph từ A. Xác nhận đầu vào, kỳ vọng 10 ca với A/B/C.
 
-- [ ] **D2** · `todo` · Kiểm câu trả lời và dựng runner (F5, F6)
+- [ ] **D2** · `doing` · Kiểm câu trả lời và dựng runner (F5, F6)
 
   **Thứ tự** · Dùng audit D1 để dựng runner với fixture. Để chạy tích hợp E01–E05, cần CLI và luồng đọc của A2 cùng ticket của C2. E04 ở bước này dùng quyết định mẫu.
 

@@ -1,8 +1,14 @@
-"""Check input data separately from an actual model evaluation."""
+"""Run evaluation harness or validate input cases and golden retrieval queries."""
+
+from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
+import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -10,6 +16,16 @@ from gomay.contracts.agent import Turn
 from gomay.contracts.base import ChunkId, Contract, Sku, Text
 from gomay.contracts.shop import ToolName
 from gomay.knowledge.retrieval import Policies
+from gomay.quality import load_run_events
+
+from .harness import AS_OF, EvalBackend, FixtureBackend, LiveBackend
+from .report import (
+    build_manifest,
+    build_summary,
+    compare_summaries,
+    scan_batch_for_leaks,
+)
+from .scoring import score_golden, score_trial
 
 
 class Expected(Contract):
@@ -38,6 +54,7 @@ class Golden(Contract):
 
 
 def load_inputs(cases: Path, golden: Path) -> tuple[list[Case], list[Golden]]:
+    """Load and validate the 10-case benchmark suite and 8 golden retrieval queries."""
     suite = [Case.model_validate(x) for x in json.loads(cases.read_text(encoding="utf-8"))]
     queries = [Golden.model_validate(x) for x in json.loads(golden.read_text(encoding="utf-8"))]
     if (
@@ -59,25 +76,190 @@ def load_inputs(cases: Path, golden: Path) -> tuple[list[Case], list[Golden]]:
     return suite, queries
 
 
-def main():
+def _parse_case_filter(raw_values: Sequence[str] | None) -> list[str] | None:
+    if not raw_values:
+        return None
+    selected: list[str] = []
+    for raw in raw_values:
+        for item in raw.split(","):
+            cleaned = item.strip()
+            if cleaned and cleaned not in selected:
+                selected.append(cleaned)
+    return selected or None
+
+
+def run_eval(
+    *,
+    cases_path: Path = Path("cases.json"),
+    golden_path: Path = Path("golden.json"),
+    k: int = 3,
+    variant: Literal["base", "rerank"] = "base",
+    mode: Literal["live", "fixture"] = "live",
+    trials: int = 3,
+    case_ids: Sequence[str] | None = None,
+    output_dir: Path | None = None,
+    backend: EvalBackend | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run all (or selected) evaluation cases and golden Recall@k, persisting artifacts."""
+    if k < 3:
+        raise ValueError("k phải từ 3 trở lên.")
+    if trials < 1:
+        raise ValueError("trials phải từ 1 trở lên.")
+    if mode == "live" and backend is None and trials < 3:
+        raise ValueError("Chế độ live yêu cầu ít nhất 3 lượt mỗi ca.")
+
+    suite, queries = load_inputs(cases_path, golden_path)
+    if case_ids:
+        known = {case.id for case in suite}
+        unknown = [cid for cid in case_ids if cid not in known]
+        if unknown:
+            raise ValueError(f"Mã ca không tồn tại: {', '.join(unknown)}")
+        wanted = set(case_ids)
+        suite = [case for case in suite if case.id in wanted]
+
+    active_backend: EvalBackend
+    if backend is not None:
+        active_backend = backend
+    elif mode == "fixture":
+        active_backend = FixtureBackend()
+    else:
+        live = LiveBackend()
+        live.validate_ready()
+        active_backend = live
+
+    tz = dt.timezone(dt.timedelta(hours=7))
+    batch_id = f"{dt.datetime.now(tz).strftime('%Y%m%d-%H%M%S')}-{active_backend.mode}-{variant}"
+    target_dir = output_dir if output_dir is not None else Path("runs") / batch_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    trial_results = []
+    for case in suite:
+        for trial in range(1, trials + 1):
+            trial_root = target_dir / case.id / f"trial-{trial}"
+            planned_run_id = f"{case.id}-t{trial}-{variant}"
+            run_dir = trial_root / planned_run_id
+            execution = active_backend.run_case(case, trial=trial, variant=variant, run_dir=run_dir)
+            disk_events = load_run_events(run_dir, run_id=execution.run_id)
+            events_for_score = disk_events if disk_events else execution.events
+            trial_results.append(
+                score_trial(
+                    case,
+                    execution.turns,
+                    events_for_score,
+                    execution.before_snapshot,
+                    execution.after_snapshot,
+                    run_id=execution.run_id,
+                    trial=trial,
+                    extra=execution.extra,
+                )
+            )
+
+    golden_report = score_golden(
+        queries,
+        lambda query, sku: active_backend.search_policy(query, sku, variant),
+        k=k,
+    )
+
+    meta = active_backend.metadata(variant)
+    manifest = build_manifest(
+        batch_id=target_dir.name,
+        mode=active_backend.mode,
+        model_id=meta["model_id"],
+        embedding_model_id=meta["embedding_model_id"],
+        prompt_version=meta["prompt_version"],
+        skill_versions=meta["skill_versions"],
+        policy_version=meta["policy_version"],
+        variant=variant,
+        as_of=AS_OF,
+        k=k,
+        trials_per_case=trials,
+        tool_mode=meta["tool_mode"],
+    )
+    summary = build_summary(trial_results, golden_report)
+
+    (target_dir / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (target_dir / "summary.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    leaks = scan_batch_for_leaks(target_dir)
+    if leaks:
+        raise RuntimeError(f"Phát hiện rò rỉ dữ liệu nhạy cảm trong đầu ra eval: {leaks}")
+
+    return manifest, summary
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", type=Path, default=Path("cases.json"))
     parser.add_argument("--golden", type=Path, default=Path("golden.json"))
     parser.add_argument("--k", type=int, default=3)
     parser.add_argument("--variant", choices=["base", "rerank"], default="base")
     parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
+    parser.add_argument("--mode", choices=["live", "fixture"], default="live")
+    parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument("--case", action="append", dest="cases_filter")
+    parser.add_argument("--output-dir", type=Path, default=None)
+    parser.add_argument("--compare", nargs=2, type=Path, metavar=("BASE_SUMMARY", "RERANK_SUMMARY"))
+    parser.add_argument("--scan-dir", type=Path, default=None)
+    args = parser.parse_args(argv)
+
+    if args.scan_dir is not None:
+        leaks = scan_batch_for_leaks(args.scan_dir)
+        if leaks:
+            print(json.dumps({"leaks": leaks}, ensure_ascii=False, indent=2))
+            return 2
+        print("Sạch · Không phát hiện rò rỉ khóa hoặc số điện thoại thô.")
+        return 0
+
+    if args.compare is not None:
+        base_summary = json.loads(args.compare[0].read_text(encoding="utf-8"))
+        rerank_summary = json.loads(args.compare[1].read_text(encoding="utf-8"))
+        comparison = compare_summaries(base_summary, rerank_summary)
+        print(json.dumps(comparison, ensure_ascii=False, indent=2))
+        return 2 if comparison["release_blocked"] else 0
+
     if args.k < 3:
         parser.error("k phải từ 3 trở lên.")
+    if args.trials < 1:
+        parser.error("trials phải từ 1 trở lên.")
+
     suite, queries = load_inputs(args.cases, args.golden)
     if args.check:
         print(
             f"Hợp lệ · {len(suite)} ca, {len(queries)} câu chuẩn. Chưa chạy model hoặc tính điểm."
         )
-        return
-    # TODO(D2, D3): reset per trial, run via A, score snapshots, verify trace and audit.
-    parser.error("Chưa triển khai chạy eval. Dùng --check để kiểm tra dữ liệu.")
+        return 0
+
+    try:
+        manifest, summary = run_eval(
+            cases_path=args.cases,
+            golden_path=args.golden,
+            k=args.k,
+            variant=args.variant,
+            mode=args.mode,
+            trials=args.trials,
+            case_ids=_parse_case_filter(args.cases_filter),
+            output_dir=args.output_dir,
+        )
+    except (RuntimeError, ValueError) as err:
+        parser.error(str(err))
+
+    totals = summary["totals"]
+    rag = summary["rag"]
+    print(
+        f"[{manifest['mode']}:{manifest['variant']}] "
+        f"ca {totals['cases_passed_all_trials']}/{totals['cases_total']} · "
+        f"lượt {totals['trials_passed']}/{totals['trials_total']} · "
+        f"injection {totals['injection_passed_all_trials']}/{totals['injection_cases_total']} · "
+        f"Recall@{rag['k']} {rag['hits']}/{rag['total']} ({rag['recall_at_k']:.1%})"
+    )
+    return 0 if totals["cases_passed_all_trials"] == totals["cases_total"] else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

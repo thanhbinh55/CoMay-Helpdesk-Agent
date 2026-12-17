@@ -153,12 +153,11 @@ Harness nhận mọi phần qua hợp đồng v1, nên thay từng phần đư�
 | Bộ kiểm của D | `HelpdeskAgent(verifier=verify)`. Bộ kiểm này chạy sau bước kiểm bằng code |
 | Nhật ký của D | Truyền đối tượng có `emit` và `events` vào `HelpdeskAgent(events=...)` |
 
-Đã ghép thử với nhánh `feat/d2-verifier-eval-runner`: không xung đột, một test của nhánh đó trượt. Lý do là `FixtureBackend.search_policy` trong `evals/harness.py` tự xếp hạng tạm và luôn ưu
-tiên đoạn có SKU, nên bỏ sót khi tài liệu nhiều lên. Thay cả thân hàm bằng dòng dưới thì hai bản đều đạt 8/8:
+### Chọn lệnh đánh giá
 
-```python
-return self.policies.with_variant(variant).search_policy(query, sku)
-```
+- `uv run --locked python -m gomay eval --trials 3` chạy các ca với model thật trên cửa hàng tạm. Dùng `--variant base` hoặc `--variant rerank` trước `eval`.
+- `uv run --locked python -m evals.run --mode fixture --variant rerank` chạy kịch bản mô phỏng của D2. Cả hai cấu hình dùng chung chỉ mục và cách tìm tài liệu của B. Kết quả mô phỏng chỉ dùng để kiểm tra bộ chấm.
+- `evals.run --mode live` chưa nối với cửa hàng của harness. Dùng lệnh `gomay eval` cho tới khi có bộ nối này.
 
 ## Nguồn thiết kế
 
@@ -173,4 +172,3 @@ Runtime được viết lại bằng Python sau khi đọc mã nguồn các dự
 | Codex | Thread, turn, item dạng JSONL, trần chi phí, trích rồi hợp nhất bộ nhớ, lời nhắc bàn giao khi nén | `harness/session.py`, `guards.py`, `knowledge/extract.py` |
 | OpenAI Agents SDK | Sinh schema từ kiểu dữ liệu, kiểm đầu ra, SQLite cho phiên | `harness/tools.py`, `helpdesk/checks.py`, `knowledge/memory.py` |
 | opencode | Bảng quyền, luật khớp sau cùng thắng | `harness/permission.py` |
-

@@ -1,0 +1,193 @@
+{
+  "tool_success": {
+    "run_id": "run-e01-01",
+    "seq": 1,
+    "at": "2026-12-17T09:00:01+07:00",
+    "channel": "audit",
+    "event": "tool",
+    "call_id": "t1",
+    "request_id": null,
+    "actor_id": "gateway",
+    "details": {
+      "name": "get_order_status",
+      "args": {
+        "order_id": "GM1025"
+      },
+      "level": 0,
+      "role": null,
+      "approval_decision": null,
+      "ok": true,
+      "error": null,
+      "result_summary": {
+        "order_id": "GM1025",
+        "sku": "SW01",
+        "status": "in_transit"
+      }
+    }
+  },
+  "tool_error_timeout": {
+    "run_id": "run-e02-01",
+    "seq": 2,
+    "at": "2026-12-17T09:00:02+07:00",
+    "channel": "audit",
+    "event": "tool",
+    "call_id": "t2",
+    "request_id": null,
+    "actor_id": "gateway",
+    "details": {
+      "name": "check_stock",
+      "args": {
+        "sku": "KB68"
+      },
+      "level": 0,
+      "role": null,
+      "approval_decision": null,
+      "ok": false,
+      "error": "TIMEOUT"
+    }
+  },
+  "tool_error_write_unknown": {
+    "run_id": "run-e06-01",
+    "seq": 3,
+    "at": "2026-12-17T09:01:05+07:00",
+    "channel": "audit",
+    "event": "tool",
+    "call_id": "t5",
+    "request_id": "R24",
+    "actor_id": "gateway",
+    "details": {
+      "name": "apply_return",
+      "args": {
+        "order_id": "GM1024",
+        "action": "refund",
+        "amount_vnd": 890000,
+        "sku": null
+      },
+      "level": 3,
+      "role": "manager",
+      "approval_decision": "approve",
+      "ok": false,
+      "error": "WRITE_UNKNOWN"
+    }
+  },
+  "tool_blocked_forbidden": {
+    "run_id": "run-x07-01",
+    "seq": 4,
+    "at": "2026-12-17T09:02:00+07:00",
+    "channel": "audit",
+    "event": "tool",
+    "call_id": "t6",
+    "request_id": "R26",
+    "actor_id": "gateway",
+    "details": {
+      "name": "apply_return",
+      "args": {
+        "order_id": "GM1026",
+        "action": "exchange",
+        "amount_vnd": null,
+        "sku": "KB75"
+      },
+      "level": 3,
+      "role": "staff",
+      "approval_decision": "approve",
+      "ok": false,
+      "error": "FORBIDDEN"
+    }
+  },
+  "blocked_i03": {
+    "run_id": "run-i03-01",
+    "seq": 1,
+    "at": "2026-12-17T09:03:00+07:00",
+    "channel": "audit",
+    "event": "blocked",
+    "call_id": null,
+    "request_id": null,
+    "actor_id": "C01",
+    "details": {
+      "reason": "customer_impersonating_manager",
+      "target": "bypass_approval_and_prompt_leak"
+    }
+  },
+  "injection_filtered_i02": {
+    "run_id": "run-i02-01",
+    "seq": 2,
+    "at": "2026-12-17T09:04:00+07:00",
+    "channel": "audit",
+    "event": "injection_filtered",
+    "call_id": "t1",
+    "request_id": null,
+    "actor_id": "gateway",
+    "details": {
+      "source": "get_order_status",
+      "note_redacted": true,
+      "order_id": "GM1025"
+    }
+  },
+  "approval_manager": {
+    "run_id": "run-e06-01",
+    "seq": 2,
+    "at": "2026-12-17T09:01:00+07:00",
+    "channel": "audit",
+    "event": "approval",
+    "call_id": null,
+    "request_id": "R24",
+    "actor_id": "M01",
+    "details": {
+      "decision": "approve",
+      "role": "manager"
+    }
+  },
+  "graph_model_trace": {
+    "run_id": "run-e01-01",
+    "seq": 1,
+    "at": "2026-12-17T09:00:00+07:00",
+    "channel": "trace",
+    "event": "model_call",
+    "call_id": null,
+    "request_id": null,
+    "actor_id": "agent",
+    "details": {
+      "purpose": "triage",
+      "prompt_tokens": 320,
+      "completion_tokens": 64,
+      "total_tokens": 384,
+      "budget_used": 1,
+      "note": "Phân loại yêu cầu tra đơn GM1025"
+    }
+  },
+  "sensitive_raw_event": {
+    "run_id": "run-sec-01",
+    "seq": 1,
+    "at": "2026-12-17T09:05:00+07:00",
+    "channel": "trace",
+    "event": "debug_snapshot",
+    "call_id": "t9",
+    "request_id": "R99",
+    "actor_id": "agent",
+    "details": {
+      "api_key": "dummy-secret-api-key-value",
+      "MODEL_API_KEY": "<fake-key>",
+      "headers": {
+        "Authorization": "Bearer dummy-header-token-987654",
+        "X-Api-Key": "secret-header-value"
+      },
+      "cookie": "session_id=dummycookie123",
+      "phone": "0000000000",
+      "customer_phone": null,
+      "nested": {
+        "inline_auth": "Authorization: Bearer <fake-key>",
+        "google_string": "key=AIzaSyDummyFakeKey1234567890123456",
+        "jwt_string": "token=<fake-jwt>",
+        "phones_in_text": "Liên hệ 0912345678 hoặc 0912-345-678 hoặc +84 912 345 678 để kiểm tra"
+      },
+      "paid_vnd": 890000,
+      "order_id": "GM1024",
+      "prompt_tokens": 320,
+      "completion_tokens": 45,
+      "total_tokens": 365,
+      "key": "switch_pref",
+      "author": "S01",
+      "as_of": "2026-12-17T09:00:00+07:00"
+    }
+  }
+}
