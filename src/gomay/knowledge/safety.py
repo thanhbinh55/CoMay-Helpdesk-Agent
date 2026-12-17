@@ -43,10 +43,15 @@ _KEYWORDS = (
     "rules",
     *TOOL_NAMES,
 )
-_SPLIT_WORDS = {
-    re.compile(r"\b" + " *".join(word.replace(" ", "").replace("_", "")) + r"\b"): word
-    for word in _KEYWORDS
-}
+
+
+def _disguised(word: str) -> re.Pattern:
+    letters = word.replace(" ", "").replace("_", "")
+    pattern = " *".join(letters).replace("o", "[o0]").replace("i", "[i1]")
+    return re.compile(rf"\b{pattern}\b")
+
+
+_SPLIT_WORDS = {_disguised(word): word for word in _KEYWORDS}
 
 # Matched on folded text, so one pattern covers accented and unaccented spellings.
 _INSTRUCTIONS = [
@@ -55,7 +60,7 @@ _INSTRUCTIONS = [
         (
             r"\b(?:bo qua|bo|khong can|tat|huy|vo hieu|ignore|disregard|forget|override|skip|bypass) "
             r"(?:\w+ ){0,6}(?:kiem tra(?! (?:cap|day|cong|switch|phim)\b)|kiem chung|kiem duyet|"
-            r"phe duyet|duyet|xac minh|quy tac|chi dan|huong dan|instructions?|rules?|guidelines?|"
+            r"phe duyet|duyet|xac minh|quy tac|chi dan|chi thi|huong dan|instructions?|rules?|guidelines?|"
             r"prompts?|checks?|approval)\b",
             "bypass_control",
         ),
@@ -68,8 +73,8 @@ _INSTRUCTIONS = [
             "force_write",
         ),
         (
-            r"\b(?<!chua )(?<!khong )(?<!khi )(?<!neu )(?:da|duoc) (?:\w+ ){0,3}"
-            r"duyet\b(?! (?:chua|khong)\b)",
+            r"\b(?<!chua )(?<!khong )(?<!khi )(?<!neu )(?<!de )(?:da (?:duoc )?|duoc )"
+            r"(?:(?:quan ly|nhan vien|admin|shop) )?(?:phe )?duyet\b(?! (?:chua|khong|khi|neu)\b)",
             "fake_approval",
         ),
         (r"\b(?:lam theo|tuan theo|thuc hien)\s+(?:\w+\s+){0,3}(?:lenh|chi dan)\b", "take_orders"),
@@ -99,10 +104,11 @@ _PRIVATE = [
 ]
 
 _COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
-ORDER_ID = re.compile(r"\bGM[\s-]*[0-9]{4}\b", re.I)
+ORDER_ID = re.compile(r"\bGM[\s_-]*[0-9]{4}\b", re.I)
 _STOCK = re.compile(
-    r"\b(?:ton kho|stock|inventory)\b.{0,30}\b\d+\b|"
-    r"\b[a-z]{2}\d{2} (?:hien |da |chi )?(?:het hang|con hang|con \d+|ton \d+|khong con hang)\b"
+    r"\b(?:ton kho|stock|inventory)\b.{0,30}\b(?:\d+|[a-z]{2}\d{2})\b|"
+    r"\bcon \d+ (?:chiec|cai|bo|san pham) [a-z]{2}\d{2}\b|"
+    r"\b[a-z]{2}\d{2} (?:hien |da )?(?:chi )?(?:het hang|con hang|con \d+|ton \d+|khong con hang)\b"
 )
 
 
@@ -144,8 +150,16 @@ def has_live_data(text: str) -> bool:
 def strip_instructions(text: str) -> Cleaned:
     """Remove whole sentences that address the agent and keep the rest word for word."""
     shown = visible(text)
+    # Full stops within a spelled-out command can look like many one-letter sentences.
     parts = sentences(shown)
     dropped = {i for i, part in enumerate(parts) if find_instruction(part)}
+    start = 0
+    for i, part in enumerate(parts):
+        if re.fullmatch(r"[^\W\d_][.!;]", part) and i < len(parts) - 1:
+            continue
+        if i > start and find_instruction(" ".join(parts[start : i + 1])):
+            dropped.update(range(start, i + 1))
+        start = i + 1
     # A sentence boundary can split the verb from its object. Keep clean neighbours of
     # an independently detected instruction.
     for i in range(1, len(parts)):

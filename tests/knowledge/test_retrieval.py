@@ -355,3 +355,19 @@ def test_only_stop_words_do_not_divide_by_zero():
     from gomay.knowledge.retrieval import BM25
 
     assert BM25(["ạ", "mình"]).score(["a"], 0) == 0
+
+
+@pytest.mark.parametrize(
+    "live",
+    [
+        "Tồn kho KB68 còn hai chiếc.",
+        "Còn 3 chiếc KB75.",
+        "Mã GM_1024 đã giao.",
+        "KB68 hiện chỉ còn 2 chiếc.",
+    ],
+)
+def test_live_records_are_not_indexable_in_other_word_orders(docs, live):
+    with (docs / "faq.md").open("a", encoding="utf-8") as file:
+        file.write(f"\n## faq#10\n{live}\n")
+    with pytest.raises(ValueError, match="Không lập chỉ mục"):
+        Policies(docs, embedders=[])
