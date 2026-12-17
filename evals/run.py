@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 import sys
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -64,6 +66,8 @@ def load_inputs(cases: Path, golden: Path) -> tuple[list[Case], list[Golden]]:
     ):
         raise ValueError("Cần 10 mã ca riêng biệt, gồm ít nhất 3 ca injection.")
     for case in suite:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", case.id):
+            raise ValueError(f"Mã ca không an toàn để ghi kết quả: {case.id!r}")
         Turn(status=case.expected.status, message="check")
         if set(case.expected.required_calls) & set(case.expected.forbidden_calls):
             raise ValueError(f"{case.id} có yêu cầu gọi tool mâu thuẫn.")
@@ -128,9 +132,13 @@ def run_eval(
         active_backend = live
 
     tz = dt.timezone(dt.timedelta(hours=7))
-    batch_id = f"{dt.datetime.now(tz).strftime('%Y%m%d-%H%M%S')}-{active_backend.mode}-{variant}"
+    batch_id = f"{dt.datetime.now(tz):%Y%m%d-%H%M%S}-{active_backend.mode}-{variant}-{uuid.uuid4().hex[:8]}"
     target_dir = output_dir if output_dir is not None else Path("runs") / batch_id
     target_dir.mkdir(parents=True, exist_ok=True)
+    # Do not append new events to a previous run, even after an interrupted trial.
+    if any(target_dir.iterdir()):
+        raise ValueError(f"Thư mục đã có dữ liệu: {target_dir}. Hãy chọn thư mục mới.")
+    (target_dir / ".running").touch(exist_ok=False)
 
     trial_results = []
     for case in suite:
@@ -190,6 +198,7 @@ def run_eval(
     if leaks:
         raise RuntimeError(f"Phát hiện rò rỉ dữ liệu nhạy cảm trong đầu ra eval: {leaks}")
 
+    (target_dir / ".running").unlink()
     return manifest, summary
 
 
