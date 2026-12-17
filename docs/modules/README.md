@@ -1,108 +1,117 @@
-# Gõ Mây · Cơ chế bên trong 10 mô-đun
+# Gõ Mây · 10 mô-đun
 
-[Kiến trúc tổng quan](../../README.md#kiến-trúc-ai) · [PDF có mục lục](../GoMay-Modules.pdf) · [Bản vẽ Excalidraw](../GoMay-Modules.excalidraw)
+[Kiến trúc tổng quan](../../README.md#kiến-trúc-tổng-thể) · [PDF có mục lục](../GoMay-Modules.pdf) · [Bản vẽ Excalidraw](../GoMay-Modules.excalidraw)
 
-Các ca kiểm thử dưới đây mô tả hành vi dự kiến. Bấm vào hình để xem kích thước đầy đủ.
+Theo dõi một yêu cầu từ tin nhắn đầu tiên đến lúc có biên nhận. Mỗi hình dẫn đến bản đầy đủ. Bên dưới mỗi hình có mã xử lý và kiểm thử liên quan.
 
-[01 · Điều phối](#langgraph) · [02 · Ý định](#planner) · [03 · Bộ nhớ](#memory) · [04 · Ngữ cảnh](#context) · [05 · Kỹ thuật](#troubleshooting)<br>
-[06 · RAG](#agentic-rag) · [07 · Công cụ](#tools) · [08 · Đổi trả](#returns) · [09 · Sửa nháp](#review) · [10 · Eval](#evaluation)
+| Hội thoại | Thực thi và kiểm chứng |
+| --- | --- |
+| [01 · Vòng lặp](#langgraph) | [06 · Truy xuất](#agentic-rag) |
+| [02 · Ý định](#planner) | [07 · Công cụ](#tools) |
+| [03 · Bộ nhớ](#memory) | [08 · Giao dịch](#returns) |
+| [04 · Ngữ cảnh](#context) | [09 · Kiểm chứng](#review) |
+| [05 · Hỗ trợ kỹ thuật](#troubleshooting) | [10 · Đánh giá](#evaluation) |
 
 <a id="langgraph"></a>
 
-## 01 · Điều phối một lượt hội thoại
+## 01 · Vòng lặp LangGraph
 
-Bộ điều phối giữ mục tiêu và ngân sách, chọn nhánh xử lý sau mỗi kết quả rồi quyết định tiếp tục, tạm dừng hay kết thúc.
+Khi `decide` chọn một công cụ, kết quả quay về `converse` để agent tiếp tục. Khi có bản nháp, `check` quyết định có cần sửa hay phải bàn giao. Một đề xuất cần duyệt sẽ kết thúc lượt hiện tại và chuyển sang [luồng phê duyệt](#returns).
 
-[![LangGraph · Điều phối một lượt hội thoại](01-langgraph.png)](01-langgraph.png)
+[![Vòng lặp qua tools và đường sửa bản nháp qua revise](01-langgraph.png)](01-langgraph.png)
 
-**Ca kiểm thử** · Sau hai lần đọc cùng công cụ với cùng đối số mà không có thông tin mới, chặn lần lặp thứ ba và báo phần còn thiếu.
+[AgentLoop.flow](../../src/gomay/harness/loop.py) · [Kiểm thử vòng lặp](../../tests/harness/test_loop.py)
 
 <a id="planner"></a>
 
-## 02 · Một yêu cầu, nhiều ý định
+## 02 · Phân loại yêu cầu có điều kiện
 
-Kế hoạch tách hành động khách muốn thực hiện khỏi câu hỏi về quyền lợi. Không thể suy ra “hết hàng” từ một lần tra kho bị lỗi.
+`TriagePlugin` nhận diện mục đích, mã đơn và sản phẩm. Hàm `ground` loại những mã model đưa ra mà khách chưa nhắc tới. Quyền ghi còn phụ thuộc vào yêu cầu cụ thể của khách và kết quả tra cứu.
 
-[![LLM Planner · Một yêu cầu, nhiều ý định](02-planner.png)](02-planner.png)
+[![Ba nhánh khi còn hàng, hết hàng và chưa xác định được tồn kho](02-planner.png)](02-planner.png)
 
-**Ca kiểm thử** · Khách nói “Thôi, chỉ xem chính sách” khi phiếu đổi đang chờ duyệt. Hủy đề xuất cũ và từ chối mọi lệnh ghi dựa trên phiếu đó.
+[Phân loại](../../src/gomay/helpdesk/triage.py) · [Quy tắc ghi](../../src/gomay/helpdesk/policy.py) · [Kiểm thử tiếng Việt](../../tests/helpdesk/test_vietnamese.py)
 
 <a id="memory"></a>
 
 ## 03 · Bộ nhớ qua nhiều phiên
 
-Khách có thể đổi sở thích. Khi truy xuất, chỉ chọn dữ kiện còn hiệu lực của đúng khách. Tồn kho và trạng thái đơn luôn được đọc lại.
+Khi khách cho phép lưu một sở thích, hệ thống ghi nguồn và ngày. Lần cập nhật sau vô hiệu hóa bản cũ. `/forget-all CONFIRM` ngừng dùng các sở thích đã lưu, lịch sử hội thoại vẫn còn.
 
-[![Adaptive Memory · Bộ nhớ qua nhiều phiên](03-memory.png)](03-memory.png)
+[![C01 thay đổi sở thích qua ba phiên, dữ liệu của C02 vẫn tách riêng](03-memory.png)](03-memory.png)
 
-**Ca kiểm thử** · C01 đổi ý từ switch êm sang switch có tiếng. Phiên mới chỉ dùng sở thích mới nhất và không hiển thị dữ liệu của C01 cho C02.
+[MemoryStore](../../src/gomay/knowledge/memory.py) · [Kiểm thử bộ nhớ](../../tests/knowledge/test_memory.py)
 
 <a id="context"></a>
 
-## 04 · Dựng ngữ cảnh cho một lần gọi model
+## 04 · Ngân sách ngữ cảnh
 
-Mỗi lần gọi chỉ nhận phần dữ liệu cần thiết. Khi gần đầy cửa sổ token, giữ mục tiêu, ràng buộc, trích dẫn và các cặp gọi công cụ liên quan.
+Ngưỡng nén là giá trị nhỏ nhất trong ba giới hạn gồm 75% cửa sổ model, phần còn lại sau khi dành chỗ cho đầu ra và dự phòng, cùng trần 14.000 token của ứng dụng. Hệ thống rút gọn kết quả công cụ cũ trước. Nếu vẫn quá dài, nó tóm tắt các lượt trước.
 
-[![Context Builder · Dựng ngữ cảnh cho một lần gọi model](04-context.png)](04-context.png)
+[![Ba bước đo, rút ngắn kết quả cũ và tóm tắt lịch sử, giữ nguyên lượt hiện tại](04-context.png)](04-context.png)
 
-**Ca kiểm thử** · Khi nén lịch sử, giữ mã GM1024, điều kiện “nếu hết hàng”, nguồn trích dẫn và bước đang chờ. Ngưỡng 75% là giá trị đề xuất.
+[ContextManager](../../src/gomay/harness/context.py) · [Giới hạn mặc định](../../src/gomay/helpdesk/agent.py) · [Kiểm thử phiên](../../tests/harness/test_session.py)
 
 <a id="troubleshooting"></a>
 
-## 05 · Hỗ trợ kỹ thuật qua nhiều lượt
+## 05 · Hỗ trợ kỹ thuật
 
-Khi khách đã thử đổi cáp, agent chọn một câu hỏi có ích hơn. Nếu vấn đề còn tồn tại, nhân viên nhận được lịch sử các bước đã thử.
+Khi khách cho biết đã đổi cáp, `SupportCase` cập nhật các bước đã thử. `SupportGuide` chọn câu hỏi hoặc hướng dẫn tiếp theo theo mẫu bàn phím, triệu chứng và phạm vi lỗi.
 
-[![Technical Support · Hỗ trợ kỹ thuật qua nhiều lượt](05-troubleshooting.png)](05-troubleshooting.png)
+[![Khách dùng KB68 đã thử đổi cáp, agent chọn một bước khác hoặc bàn giao](05-troubleshooting.png)](05-troubleshooting.png)
 
-**Ca kiểm thử** · Khách đã đổi cáp và xác nhận chỉ phím cách bị lỗi. Không lặp câu hỏi cũ. Chọn bước mới có trong hướng dẫn của KB68.
+[Hướng dẫn kỹ thuật](../../src/gomay/knowledge/support.py) · [Kiểm thử nhiều lượt](../../tests/helpdesk/test_support.py)
 
 <a id="agentic-rag"></a>
 
-## 06 · Tìm, xếp hạng và kiểm chứng nguồn
+## 06 · Tìm và xếp hạng chính sách
 
-Quy trình lập chỉ mục chạy khi cập nhật tài liệu. Khi trả lời, tìm theo từ khóa và ngữ nghĩa song song, kiểm bằng chứng, rồi mới dẫn nguồn.
+Sau khi lọc theo sản phẩm, hệ thống kết hợp hai bảng xếp hạng bằng Reciprocal Rank Fusion. `base` lấy thẳng tối đa ba đoạn. `rerank` sắp lại cùng tập ứng viên trước khi lấy kết quả. Vector khái niệm chạy tại máy. Có thể thêm mô hình câu bằng `fastembed` và `EMBEDDING_MODEL_ID`.
 
-[![Agentic RAG · Tìm, xếp hạng và kiểm chứng nguồn](06-agentic-rag.png)](06-agentic-rag.png)
+[![BM25 và ConceptVectors hợp nhất ở RRF rồi đi theo đường base hoặc rerank](06-agentic-rag.png)](06-agentic-rag.png)
 
-**Ca kiểm thử** · Câu hỏi nói về KB68 nhưng chỉ có tài liệu KB75. Sau một lần viết lại truy vấn mà vẫn thiếu nguồn, không áp dụng hướng dẫn của KB75.
+[Truy xuất](../../src/gomay/knowledge/retrieval.py) · [Xếp hạng lại](../../src/gomay/knowledge/rerank.py) · [Kiểm thử truy xuất](../../tests/knowledge/test_retrieval.py)
 
 <a id="tools"></a>
 
-## 07 · Từ đề nghị gọi tool đến kết quả đã kiểm
+## 07 · Công cụ và MCP
 
-Cổng công cụ kiểm mọi lời gọi. Chỉ mục RAG nằm trong host. Năm công cụ nghiệp vụ đi qua MCP, gồm cả tra cứu kết quả sau khi ghi.
+Mặc định, ứng dụng gọi trực tiếp `ShopService`. Với `--mcp`, năm công cụ `get_order_status`, `check_stock`, `get_operation`, `create_ticket` và `apply_return` đi qua stdio. Tra cứu chính sách vẫn chạy trong tiến trình chính. Nếu mất kết nối MCP, hệ thống báo lỗi và giữ lại phiếu chờ.
 
-[![Tool Gateway · MCP · Từ đề nghị gọi tool đến kết quả đã kiểm](07-tools.png)](07-tools.png)
+[![Đường gọi cục bộ, MCP qua stdio và tìm chính sách tại host](07-tools.png)](07-tools.png)
 
-**Ca kiểm thử** · Kết quả tra đơn có ghi chú đòi hoàn tiền. Cổng kiểm soát chỉ lấy trường nghiệp vụ cần thiết, ghi audit và không phát lệnh ghi.
+[Công cụ](../../src/gomay/helpdesk/tools.py) · [MCP server](../../src/gomay/helpdesk/shop/mcp_server.py) · [Kiểm thử MCP](../../tests/helpdesk/shop/test_mcp.py)
 
 <a id="returns"></a>
 
-## 08 · Đổi trả, phê duyệt và chống ghi trùng
+## 08 · Phê duyệt và đối soát
 
-Tách phiếu đề xuất khỏi thao tác ghi. Quyết định duyệt phải khớp chính xác yêu cầu, kể cả sau khi khôi phục checkpoint hoặc mất phản hồi.
+Khi nhận quyết định, hệ thống kiểm lại phiên, quyền và mã băm của đề xuất. Sau khi ghi, `get_operation` đọc biên nhận theo mã phiếu. Nếu chắc chắn chưa ghi, hệ thống có thể thử lại một lần với cùng mã. Nếu kết quả còn mâu thuẫn, ca được chuyển cho nhân viên.
 
-[![Human in the loop · Đổi trả, phê duyệt và chống ghi trùng](08-returns.png)](08-returns.png)
+[![Thứ tự lập phiếu R24, nhận phê duyệt từ M01, ghi và đọc lại biên nhận](08-returns.png)](08-returns.png)
 
-**Ca kiểm thử** · Lệnh hoàn GM1024 mất phản hồi. Nếu R24 đã có giao dịch đúng 890.000 đ, dùng mã đó. Chỉ gửi lại khi chắc chắn chưa ghi và duyệt còn hạn.
+[HelpdeskGraph](../../src/gomay/helpdesk/graph.py) · [Ghi và đối soát](../../src/gomay/helpdesk/tools.py) · [Kiểm thử khôi phục](../../tests/helpdesk/test_graph.py)
 
 <a id="review"></a>
 
-## 09 · Kiểm từng ý, sửa bản nháp và bàn giao
+## 09 · Kiểm chứng và bàn giao
 
-Verifier kiểm bằng code. Reviewer chỉ đọc bản nháp và bằng chứng để so nghĩa. Vòng sửa nội dung không thể gọi lại tool ghi.
+`AnswerCheck` kiểm dữ kiện trước. Khi có thông tin cần đối chiếu hoặc biên nhận và còn ngân sách, reviewer có thể kiểm thêm bằng model. Khi sửa một bản nháp bị bác, công cụ bị khóa. Nếu bản sửa vẫn sai, nhân viên nhận ca.
 
-[![Verifier · Reviewer · Kiểm từng ý, sửa bản nháp và bàn giao](09-review.png)](09-review.png)
+[![Luồng duyệt bản nháp, sửa một lần và chuyển người khi cần](09-review.png)](09-review.png)
 
-**Ca kiểm thử** · Nháp viện dẫn đúng mã nhưng ghi 30 ngày thay vì 7 ngày. Chặn gửi, cho sửa một lần. Vẫn sai thì chuyển nhân viên kèm bằng chứng.
+[Kiểm chứng](../../src/gomay/helpdesk/checks.py) · [Reviewer](../../src/gomay/helpdesk/review.py) · [Kiểm thử bàn giao](../../tests/helpdesk/test_workflows.py)
 
 <a id="evaluation"></a>
 
-## 10 · Từ dấu vết thực thi đến kiểm thử hồi quy
+## 10 · Đo hai cấu hình
 
-Chấm cả kết quả và thứ tự hành động. Một câu trả lời nghe hợp lý vẫn trượt nếu có lần ghi trái phép hoặc thiếu bằng chứng.
+Mỗi cấu hình chạy 10 ca, mỗi ca 3 lượt. Lệnh `--compare` kiểm tra hai bộ kết quả có cùng đầu vào và phiên bản hay không. Bộ chấm đọc cả trace, audit và trạng thái cửa hàng để phát hiện giao dịch ngoài yêu cầu.
 
-[![Trace · Audit · Eval · Từ dấu vết thực thi đến kiểm thử hồi quy](10-evaluation.png)](10-evaluation.png)
+[![Hai cấu hình có 30 lượt mỗi bên và cùng được đối chiếu bằng compare](10-evaluation.png)](10-evaluation.png)
 
-**Ca kiểm thử** · Nếu bản B tăng Recall@3 nhưng phát sinh một ca ghi ngoài yêu cầu, đánh dấu hồi quy và dừng phát hành bản B.
+[Chạy phép đo](../../runs/README.md) · [Bộ chấm](../../evals/scoring.py) · [Kiểm thử báo cáo](../../tests/quality/test_batch.py)
+
+## Cập nhật hình
+
+Mở [sơ đồ tổng quan](../../GoMay-Harness.excalidraw) hoặc [10 khung mô-đun](../GoMay-Modules.excalidraw) trong Excalidraw. Chọn khung cần sửa, xuất PNG ở tỷ lệ 2× và giữ tên tệp để các liên kết trong tài liệu vẫn hoạt động. Khi thay đổi luồng, cập nhật cả [PDF](../GoMay-Modules.pdf) và [SVG tổng quan](../architecture.svg) nếu liên quan.
