@@ -99,7 +99,7 @@ class FixtureBackend:
     def metadata(self, variant: Literal["base", "rerank"]) -> dict[str, Any]:
         return {
             "model_id": f"fixture-deterministic-{variant}",
-            "embedding_model_id": f"fixture-lexical-{variant}",
+            "embedding_model_id": self.policies.embedding_model_id,
             "prompt_version": "v1-fixture",
             "skill_versions": {"support": "v1", "returns": "v1"},
             "policy_version": "v1",
@@ -109,22 +109,7 @@ class FixtureBackend:
     def search_policy(
         self, query: str, sku: str | None, variant: Literal["base", "rerank"]
     ) -> list[Passage]:
-        if variant == "base":
-            return self.policies.search_policy(query, sku)
-        tokens = set(query.casefold().split())
-        candidates = [
-            p
-            for p in self.policies.chunks
-            if p.sku in (sku, None) and tokens.intersection(p.content.casefold().split())
-        ]
-
-        def rerank_key(p: Passage) -> tuple[int, int, int]:
-            exact_sku = 1 if (sku is not None and p.sku == sku) else 0
-            overlap = len(tokens.intersection(p.content.casefold().split()))
-            phrase_bonus = 1 if query.casefold().strip("?.!") in p.content.casefold() else 0
-            return (exact_sku, overlap, phrase_bonus)
-
-        return sorted(candidates, key=rerank_key, reverse=True)[:3]
+        return self.policies.with_variant(variant).search_policy(query, sku)
 
     def _fresh_snapshot(self) -> dict[str, Any]:
         raw = json.loads(self.fixture_path.read_text(encoding="utf-8"))
