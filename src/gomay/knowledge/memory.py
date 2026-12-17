@@ -9,6 +9,7 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, nullcontext
+from dataclasses import dataclass, field
 from datetime import date, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +18,7 @@ from gomay.contracts.agent import Session
 from gomay.contracts.knowledge import Fact
 
 from . import safety
+from .extract import LABELS, ModelCall, extract, topics, valid_value
 from .text import find_skus, normalise
 
 _DEFAULT_PATH = Path(__file__).resolve().parents[3] / ".local" / "memory.db"
@@ -26,28 +28,6 @@ _SOURCE = re.compile(r"([\w.:-]{1,128})/m([1-9][0-9]{0,18})")
 
 # Four slots bound the active profile. Expiry affects recall, never the audit trail.
 _TTL_DAYS = {"switch_pref": 180, "keyboard_model": 365, "layout_pref": 180, "connection_pref": 180}
-_LABELS = {
-    "switch_pref": {
-        "quiet": "switch êm",
-        "clicky": "switch có tiếng",
-        "linear": "switch tuyến tính",
-        "tactile": "switch có khấc",
-    },
-    "layout_pref": {
-        "60%": "bố cục 60%",
-        "65%": "bố cục 65%",
-        "68%": "bố cục 68%",
-        "75%": "bố cục 75%",
-        "80%": "bố cục 80%",
-        "96%": "bố cục 96%",
-        "100%": "bố cục đầy đủ",
-        "tkl": "bố cục không có cụm phím số",
-        "fullsize": "bố cục đầy đủ",
-        "ansi": "bố cục ANSI",
-        "iso": "bố cục ISO",
-    },
-    "connection_pref": {"wired": "kết nối có dây", "wireless": "kết nối không dây"},
-}
 
 
 class MemoryRejected(ValueError):
@@ -61,21 +41,25 @@ def _today(session: Session) -> date:
     return session.as_of.astimezone(_LOCAL_TIME).date()
 
 
-def _check_content(fact: Fact) -> None:
-    for text in (fact.value, fact.source):
-        if safety.find_private(text):
-            raise MemoryRejected("private", "Không lưu dữ liệu riêng tư.")
-        if safety.find_instruction(text):
-            raise MemoryRejected("instruction", "Không lưu chỉ thị cho trợ lý.")
-    if not _SOURCE.fullmatch(fact.source):
+def _scan(text: str) -> None:
+    if safety.find_private(text):
+        raise MemoryRejected("private", "Không lưu dữ liệu riêng tư.")
+    if safety.find_instruction(text):
+        raise MemoryRejected("instruction", "Không lưu chỉ thị cho trợ lý.")
+
+
+def _check_source(source: str) -> None:
+    _scan(source)
+    if not _SOURCE.fullmatch(source):
         raise MemoryRejected("invalid_source", "Nguồn phải có mã phiên và số tin nhắn hợp lệ.")
+
+
+def _check_content(fact: Fact) -> None:
+    _check_source(fact.source)
+    _scan(fact.value)
     if fact.key not in _TTL_DAYS:
         raise MemoryRejected("invalid_key", "Chỉ lưu sở thích về bàn phím.")
-    if fact.key == "keyboard_model":
-        valid = re.fullmatch("[A-Z]{2}[0-9]{2}", fact.value)
-    else:
-        valid = fact.value in _LABELS[fact.key]
-    if not valid:
+    if not valid_value(fact.key, fact.value):
         raise MemoryRejected("invalid_value", "Giá trị không hợp lệ cho sở thích này.")
 
 
@@ -96,16 +80,8 @@ def describe(fact: Fact) -> str:
     if fact.key == "keyboard_model":
         label = f"Bạn dùng bàn phím {fact.value}"
     else:
-        label = f"Bạn thích {_LABELS[fact.key][fact.value]}"
+        label = f"Bạn thích {LABELS[fact.key][fact.value]}"
     return f"{label} ({fact.source}, ngày {fact.date:%d/%m/%Y})."
-
-
-_TOPICS = {
-    "switch_pref": r"switch|cong tac|clicky|linear|tactile|tieng go|do on|go em",
-    "keyboard_model": r"model|mau ban phim|ban phim (?:gi|nao)|dang dung (?:mau|loai) nao|ma may",
-    "layout_pref": r"layout|bo cuc|kich thuoc|tkl|full ?size|ansi|iso",
-    "connection_pref": r"ket noi|(?:co|khong) day|bluetooth|wired|wireless",
-}
 
 
 def _relevant(query: str) -> set[str]:
@@ -114,15 +90,14 @@ def _relevant(query: str) -> set[str]:
     if not personal and (
         find_skus(query)
         or re.search(
-            r"\b(don hang|ma don|gm[0-9]+|ton kho|con hang|het hang|gia bao nhieu|chinh sach|"
+            r"\b(don hang|don cua|minh dat|ma don|gm[0-9]+|ton kho|con hang|het hang|gia bao nhieu|chinh sach|"
             r"bao hanh|doi tra|doi hang|hoan tien|van chuyen|giao hang)\b",
             text,
         )
     ):
         return set()
-    topics = {k for k, pattern in _TOPICS.items() if re.search(rf"\b({pattern})\b", text)}
-    if topics:
-        return topics
+    if keys := topics(text):
+        return keys
     if re.search(
         r"\b(so thich|gu cua minh|loai (?:minh|toi|em) thich|thich gi|tu van|"
         r"nhu lan truoc|nho gi|da luu gi|goi y giup)\b",
@@ -181,14 +156,16 @@ def _schema(db: sqlite3.Connection) -> None:
     db.execute(f"PRAGMA user_version = {_VERSION}")
 
 
-def _save(db: sqlite3.Connection, fact: Fact) -> Fact:
+def _save(db: sqlite3.Connection, fact: Fact, *, explicit: bool) -> tuple[Fact, bool]:
     row = db.execute(
         "SELECT * FROM facts WHERE customer_id = ? AND key = ? AND active = 1",
         (fact.customer_id, fact.key),
     ).fetchone()
     current = _decode(row) if row else None
+    if not explicit and (not current or not _fresh(current, fact.date)):
+        raise MemoryRejected("no_consent", "Cần khách hàng cho phép lưu sở thích mới.")
     if current and current.value == fact.value and _fresh(current, fact.date):
-        return current
+        return current, False
     stale = current and _older(fact, current)
     cursor = db.execute(
         """INSERT INTO facts (customer_id, key, value, source, date, active, superseded_by)
@@ -203,24 +180,40 @@ def _save(db: sqlite3.Connection, fact: Fact) -> Fact:
         ),
     )
     if stale:
-        return fact.model_copy(update={"active": False})
+        return fact.model_copy(update={"active": False}), True
     if row:
         db.execute(
             "UPDATE facts SET active = 0, superseded_by = ? WHERE id = ?",
             (cursor.lastrowid, row["id"]),
         )
     db.execute("UPDATE facts SET active = 1 WHERE id = ?", (cursor.lastrowid,))
-    return fact
+    return fact, True
 
 
-def _forget(db: sqlite3.Connection, session: Session, key: str) -> bool:
+def _forget(db: sqlite3.Connection, session: Session, key: str, value: str | None = None) -> bool:
     today = _today(session).isoformat()
     cursor = db.execute(
         """UPDATE facts SET active = 0, forgotten_on = ?
-           WHERE customer_id = ? AND key = ? AND active = 1 AND date <= ?""",
-        (today, session.customer_id, key, today),
+           WHERE customer_id = ? AND key = ? AND active = 1 AND date <= ?
+             AND (? IS NULL OR value = ?)""",
+        (today, session.customer_id, key, today, value, value),
     )
     return cursor.rowcount == 1
+
+
+@dataclass(frozen=True)
+class Refusal:
+    key: str | None
+    code: str
+
+
+@dataclass
+class Observation:
+    """Only newly appended facts and actually withdrawn keys count as changes."""
+
+    stored: list[Fact] = field(default_factory=list)
+    forgotten: list[str] = field(default_factory=list)
+    refused: list[Refusal] = field(default_factory=list)
 
 
 class MemoryStore:
@@ -269,11 +262,61 @@ class MemoryStore:
     def remember(self, session: Session, fact: Fact) -> Fact:
         _check_write(session, fact)
         with self._connection(write=True) as db:
-            return _save(db, fact)
+            saved, _ = _save(db, fact, explicit=True)
+            return saved
 
     def forget(self, session: Session, key: str) -> bool:
+        if self._memory is None and not self.path.exists():
+            return False
         with self._connection(write=True) as db:
             return _forget(db, session, key)
+
+    def observe(
+        self,
+        session: Session,
+        message: str,
+        message_id: str | int,
+        model_call: ModelCall | None = None,
+    ) -> Observation:
+        """Extract outside the lock. Decide consent and apply changes in one transaction."""
+        plan = extract(message, model_call)
+        if plan.refusal:
+            return Observation(refused=[Refusal(None, plan.refusal)])
+        result = Observation()
+        if not plan.preferences and not plan.forget:
+            return result
+
+        number = str(message_id).removeprefix("m")
+        source = f"{session.thread_id}/m{number}"
+        try:
+            _check_source(source)
+        except MemoryRejected as exc:
+            keys = [*plan.preferences, *plan.forget]
+            return Observation(refused=[Refusal(key, exc.code) for key in keys])
+        if not plan.explicit and self._memory is None and not self.path.exists():
+            return Observation(refused=[Refusal(key, "no_consent") for key in plan.preferences])
+
+        with self._connection(write=True) as db:
+            for key, value in plan.forget.items():
+                if _forget(db, session, key, value):
+                    result.forgotten.append(key)
+            for key, value in plan.preferences.items():
+                fact = Fact(
+                    customer_id=session.customer_id,
+                    key=key,
+                    value=value,
+                    source=source,
+                    date=_today(session),
+                    active=True,
+                )
+                try:
+                    _check_write(session, fact)
+                    saved, created = _save(db, fact, explicit=plan.explicit)
+                    if created:
+                        result.stored.append(saved)
+                except MemoryRejected as exc:
+                    result.refused.append(Refusal(key, exc.code))
+        return result
 
     def history(self, session: Session, key: str | None = None) -> list[Fact]:
         """Return safe entries in append order, including expired and inactive ones."""
@@ -324,3 +367,9 @@ def remember(session: Session, fact: Fact) -> Fact:
 
 def forget(session: Session, key: str) -> bool:
     return _default().forget(session, key)
+
+
+def observe(
+    session: Session, message: str, message_id: str | int, model_call: ModelCall | None = None
+) -> Observation:
+    return _default().observe(session, message, message_id, model_call)

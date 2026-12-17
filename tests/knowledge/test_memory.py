@@ -42,6 +42,24 @@ def test_in_memory_default_survives_calls(monkeypatch, session, fact):
     memory.remember(session, fact)
     assert memory.recall(session, "switch") == [fact]
     assert MemoryStore(":memory:").history(session) == []
+    assert memory.forget(session, fact.key)
+
+
+def test_threads_share_one_in_memory_store(session, fact):
+    store = MemoryStore(":memory:")
+    start = Barrier(4)
+
+    def write(i):
+        item = fact.model_copy(
+            update={"key": "keyboard_model", "value": f"KB6{i}", "source": f"T8/m{i}"}
+        )
+        start.wait(timeout=10)
+        store.remember(session, item)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(write, range(1, 5)))
+    assert len(store.history(session)) == 4
+    assert [f.value for f in store.recall(session, "model")] == ["KB64"]
 
 
 def test_newer_schema_fails_closed(tmp_path, session, fact):
