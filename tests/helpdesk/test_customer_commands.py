@@ -22,3 +22,14 @@ def test_customer_only_sees_public_case_status(tmp_path, session, capsys):
     app.agent.desk.claim("H1", "S01")
     _command(app, session, "/case")
     assert "S01" in capsys.readouterr().out
+
+
+def test_usage_is_read_only_and_survives_restart(tmp_path, session, capsys):
+    from gomay.models.scripted import say
+
+    from .scripts import plan
+
+    app_at(tmp_path, plan(), say("Chào")).graph.run_turn(session, "Chào")
+    fresh = app_at(tmp_path)
+    _command(fresh, session, "/usage")
+    assert "1 lượt" in capsys.readouterr().out and not fresh.agent.model.calls
