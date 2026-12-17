@@ -125,6 +125,18 @@ class Approvals:
     def pending(self):
         return [row[0] for row in self.db.execute("SELECT request_id FROM active_requests")]
 
+    def waiting_for(self, session: Session) -> Proposal | None:
+        row = self.db.execute(
+            "SELECT request_id FROM active_requests WHERE customer=? AND thread=? AND uncertain=0",
+            (session.customer_id, session.thread_id),
+        ).fetchone()
+        if not row:
+            return None
+        snapshot = self.graph.get_state(self._config(row[0]))
+        if snapshot.interrupts:
+            return Proposal.model_validate(snapshot.values["proposal"])
+        return None
+
     def proposal(self, request_id: str) -> Proposal | None:
         state = self.graph.get_state(self._config(request_id))
         if "proposal" in state.values:

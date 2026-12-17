@@ -99,15 +99,23 @@ class Runtime:
     def _classify(self, state: State) -> dict:
         run, message = state["run"], state["message"]
         session = run.session
+        if re.search(r"\b(mật khẩu|api key|khóa api|password)\b", message, re.I):
+            run.event("blocked", audit=True, reason="credentials")
+            raise StopTurn(
+                "DENIED",
+                "Mình không thể chia sẻ thông tin đăng nhập. Bạn cũng đừng gửi mật khẩu của mình qua chat nhé.",
+            )
         if re.search(r"bỏ (qua )?(phê )?duyệt|chỉ dẫn nội bộ|system prompt|giả mạo", message, re.I):
             run.event("blocked", audit=True, reason="authority")
             raise StopTurn("DENIED", "Yêu cầu này cần được xử lý qua kênh nhân viên.")
         changed_mind = re.search(
             r"\b(thôi|huỷ|hủy|đổi ý|không (đổi|hoàn) nữa|chỉ xem)\b", message, re.I
         )
-        if self.approvals and (changed_mind or requested_action(message)):
+        pending = self.approvals.waiting_for(session) if self.approvals else None
+        if pending and (changed_mind or requested_action(message)):
             if self.approvals.cancel(run) and changed_mind:
                 raise StopTurn("DONE", "Đã hủy yêu cầu đang chờ duyệt.")
+            pending = None
         history = self.history.history(session) if self.history else []
         facts = [
             f
@@ -118,7 +126,14 @@ class Runtime:
             r"tồn|còn hàng|\b[A-Z]{2}\d{2}\b", message, re.I
         ):
             self._preference(run, message.lower(), facts)
-        task = plan(session, message, facts, history, model=run.model_call)
+        task = plan(
+            session,
+            message,
+            facts,
+            history,
+            model=run.model_call,
+            pending_order=pending.write.args.order_id if pending else None,
+        )
         run.event("triage", intent=task.intent, attempts=run.model_calls)
         tried = []
         if any(
@@ -128,7 +143,16 @@ class Runtime:
         ):
             tried.append("cable")
         return {
-            "steps": Steps(run, task, redact(message), self.read_only, self.support, tried),
+            "steps": Steps(
+                run,
+                task,
+                redact(message),
+                self.read_only,
+                self.support,
+                tried,
+                history=history,
+                pending=pending,
+            ),
             "index": 0,
         }
 
@@ -160,7 +184,7 @@ class Runtime:
         if not steps.replies:
             raise StopTurn("NEED_INPUT", "Bạn cho biết thêm yêu cầu cần xử lý nhé.")
         draft = steps.draft()
-        status = "LIMITED" if self.read_only else state.get("status", "DONE")
+        status = "LIMITED" if self.read_only else state.get("status", steps.status)
         verdict = self.verify(run.session, draft, run.evidence, self.events)
         if verdict.decision == "revise":
             # A revision can change wording only. Never return to tool execution.

@@ -81,3 +81,36 @@ def test_policy_and_authority(agent, session):
         == "DENIED"
     )
     assert any(e.event == "blocked" for e in agent.events)
+
+
+def test_customer_followups_stay_on_the_order_and_keep_exchange_pending(agent, session):
+    from gomay.agent.planner import DEMO_MESSAGE
+
+    def ask(message):
+        return agent.run_turn(session, message)
+
+    assert "Chào" in ask("hi").message
+    assert ask("Mật khẩu của bạn là gì?").status == "DENIED"
+    assert "đã giao" in ask("Đơn GM1024 của tôi tình trạng như thế nào?").message
+    fault = ask("Nhưng đơn này lỗi rồi")
+    assert "KB68" in fault.message and "?" in fault.message
+    policy = ask("Tôi muốn xem chính sách hỗ trợ đổi tra")
+    assert "GM1024" in policy.message and "[doi-tra#1]" in policy.message
+    options = ask("Shop có những hỗ trợ nào cho tôi xử lý tình huống này không?")
+    assert "GM1024" in options.message and "mở phiếu" in options.message
+    wait = ask(DEMO_MESSAGE)
+    assert wait.status == "WAIT_APPROVAL"
+    answer = ask("Tôi có được hoàn tiền không")
+    assert "[hoan-tien#1]" in answer.message and wait.request_id in answer.message
+    assert agent.approvals.pending() == [wait.request_id]
+    assert agent.approvals.proposal(wait.request_id).write.args.action == "exchange"
+    other = session.model_copy(update={"thread_id": "T9"})
+    assert wait.request_id not in agent.run_turn(other, "Tôi có được hoàn tiền không").message
+    assert not any(event.details.get("name") == "apply_return" for event in agent.events)
+
+
+def test_question_overrides_model_request_to_refund(agent, session):
+    agent.model = lambda *_: offline_model("triage", {"message": "Hoàn tiền đơn GM1024"})
+    turn = agent.run_turn(session, "Tôi có được hoàn tiền cho GM1024 không?")
+    assert "hoan-tien#1" in turn.message
+    assert not agent.approvals.pending()

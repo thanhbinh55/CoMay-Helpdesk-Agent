@@ -3,13 +3,22 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from gomay.contracts.agent import Step, Triage
 from gomay.contracts.quality import Claim, Draft
-from gomay.contracts.shop import Order, OrderCall, SearchCall, Stock, StockCall
+from gomay.contracts.shop import (
+    Order,
+    OrderCall,
+    Proposal,
+    ReturnCall,
+    SearchCall,
+    Stock,
+    StockCall,
+)
 
 from .context import Run, StopTurn, call_id
-from .planner import requested_action
+from .planner import ModelError, offline_model, requested_action
 
 STATUS = {
     "processing": "đang xử lý",
@@ -28,6 +37,9 @@ class Steps:
     read_only: bool
     support: Callable | None
     tried: list[str]
+    history: list[dict] = field(default_factory=list)
+    pending: Proposal | None = None
+    status: str = "DONE"
     order: Order | None = None
     stock: Stock | None = None
     replies: list[str] = field(default_factory=list)
@@ -61,19 +73,91 @@ class Steps:
         self.stock = result.data
         return self.stock
 
-    def policy(self, op: str):
+    def converse(self, *, symptom=False):
+        if symptom:
+            self.status = "NEED_INPUT"
+            reply = "Bạn mô tả giúp mình lỗi cụ thể nhé. Phím không nhận, bị kẹt hay gõ một lần ra nhiều ký tự?"
+        elif re.search(r"\b(hi|hello|chào|alo)\b", self.message, re.I):
+            reply = "Chào bạn! Mình có thể giúp gì cho bạn hôm nay?"
+        else:
+            self.status = "NEED_INPUT"
+            reply = "Mình có thể hỗ trợ về bàn phím và đơn hàng tại Gõ Mây. Bạn muốn mình giúp gì cụ thể?"
+        if self.run.model is not offline_model:
+            try:
+                result = self.run.model_call(
+                    "conversation",
+                    {
+                        "message": self.message,
+                        "history": self.history[-4:],
+                        "task": "hỏi rõ triệu chứng" if symptom else "đáp lời khách",
+                    },
+                )
+                text = result.get("message") if isinstance(result, dict) else None
+                # Free-form small talk cannot claim facts, cite documents or confirm actions.
+                if (
+                    isinstance(text, str)
+                    and 0 < len(text.strip()) <= 300
+                    and not re.search(
+                        r"\d|\[|https?://|sk-|mật khẩu|đã (?:hoàn|đổi|tạo|duyệt)|đủ điều kiện|miễn phí|được hoàn|chắc chắn",
+                        text,
+                        re.I,
+                    )
+                    and (not symptom or "?" in text)
+                ):
+                    reply = text.strip()
+            except (ValueError, ModelError):
+                pass
+        self.replies.append(reply)
+
+    def _return_advice(self, refund: bool):
+        order = self.order
+        if order and order.status == "delivered" and order.delivered_at:
+            terms = self._search(
+                "đổi trả yêu cầu trong ngày giao thành công kiểm nhận lỗi trước khi xử lý cùng mã SKU."
+            )
+            sources = {p.chunk_id: p for p in terms}
+            age = self.run.session.as_of - order.delivered_at
+            in_window = (
+                "doi-tra#1" in sources
+                and "7 ngày" in sources["doi-tra#1"].content
+                and timedelta(0) <= age <= timedelta(days=7)
+            )
+            if in_window and "doi-tra#2" in sources and order.defect_confirmed:
+                action = "hoàn tiền" if refund else "đổi hàng"
+                self.replies.append(
+                    f"Bạn có thể gửi yêu cầu {action} cho đơn {order.order_id}. "
+                    f"Đơn được giao ngày {order.delivered_at:%d/%m} và shop đã xác nhận lỗi."
+                )
+            else:
+                self.replies.append(
+                    f"Shop cần kiểm tra thêm điều kiện đổi trả của đơn {order.order_id}."
+                )
+            if not refund:
+                self._quote_terms(terms)
+        elif order:
+            self.replies.append(
+                f"Đơn {order.order_id} {STATUS[order.status]}. Cần kiểm tra lại với nhân viên."
+            )
+        elif not refund:
+            self._quote_terms(
+                self._search("đổi trả yêu cầu trong ngày giao thành công kiểm nhận lỗi")
+            )
+        if refund:
+            self.policy("explain_refund")
+            self.replies.append("Việc hoàn tiền cần quản lý duyệt.")
+        if self.pending and order and self.pending.write.args.order_id == order.order_id:
+            call = self.pending.write
+            kind = "tạo phiếu"
+            if isinstance(call, ReturnCall):
+                kind = "đổi hàng" if call.args.action == "exchange" else "hoàn tiền"
+            self.replies.append(f"Yêu cầu {kind} {self.pending.request_id} vẫn đang chờ duyệt.")
+
+    def _search(self, query: str):
         sku = self.order.sku if self.order else self.task.sku
-        query = self.message
-        if op == "explain_refund":
-            query = "hoàn đúng số tiền thực trả"
-        elif op == "explain_policy" and "đổi" in query.lower():
-            query = "thời hạn yêu cầu đổi trả trong bao lâu kể từ lúc giao"
-        elif op == "troubleshoot" and not sku:
-            raise StopTurn("NEED_INPUT", "Bạn đang dùng mẫu bàn phím nào?")
         result = self.run.read(SearchCall(call_id=call_id(), args={"query": query, "sku": sku}))
         if not result.ok:
             raise StopTurn("HUMAN_PENDING", "Cần nhân viên kiểm tra tài liệu.")
-        passages = [
+        return [
             p
             for p in result.data
             if p.sku in (sku, None)
@@ -81,6 +165,22 @@ class Steps:
                 r"bỏ (qua |)(kiểm tra|duyệt)|system prompt|lập phiếu ngay", p.content, re.I
             )
         ]
+
+    def _quote_terms(self, passages):
+        sources = {p.chunk_id: p for p in passages}
+        if not sources.keys() & {"doi-tra#1", "doi-tra#2"}:
+            raise StopTurn("HUMAN_PENDING", "Cần nhân viên kiểm tra điều kiện đổi trả.")
+        for ref in ("doi-tra#1", "doi-tra#2"):
+            if ref in sources:
+                self.claims.append(Claim(claim=sources[ref].content, refs=[ref]))
+                self.replies.append(f"{sources[ref].content} [{ref}]")
+
+    def policy(self, op: str):
+        sku = self.order.sku if self.order else self.task.sku
+        if op == "troubleshoot" and not sku:
+            raise StopTurn("NEED_INPUT", "Bạn đang dùng mẫu bàn phím nào?")
+        query = "hoàn đúng số tiền thực trả" if op == "explain_refund" else self.message
+        passages = self._search(query)
         if op == "troubleshoot":
             passages = [p for p in passages if p.sku == sku and p.chunk_id.startswith("faq#")]
             if self.support:
@@ -113,7 +213,32 @@ class Steps:
             stock = self.read_stock()
             self.replies.append(f"{stock.sku} còn {stock.available} sản phẩm.")
         elif op in ("explain_policy", "explain_refund", "troubleshoot"):
-            self.policy(op)
+            if self.task.order_id and not self.order:
+                self.read_order()
+            if (
+                op == "troubleshoot"
+                and "hỗ trợ" in self.message.lower()
+                and re.search(r"tình huống|trường hợp|xử lý|nào", self.message, re.I)
+            ):
+                target = f"Với đơn {self.order.order_id}, mình" if self.order else "Mình"
+                self.replies.append(
+                    f"{target} có thể cùng bạn kiểm tra lỗi, mở phiếu cho kỹ thuật viên hoặc lập yêu cầu đổi hàng để quản lý duyệt. Bạn muốn thử cách nào trước?"
+                )
+                self.status = "NEED_INPUT"
+            elif (
+                op == "troubleshoot"
+                and self.order
+                and not re.search(r"gõ|lặp|kẹt|phím cách|kết nối", self.message, re.I)
+            ):
+                self.replies.append(f"Mình đang xem đơn {self.order.order_id} ({self.order.sku}).")
+                self.converse(symptom=True)
+            elif not self.read_only and (
+                op == "explain_refund"
+                or (op == "explain_policy" and "đổi" in self.message.casefold())
+            ):
+                self._return_advice(op == "explain_refund")
+            else:
+                self.policy(op)
         elif op in ("exchange", "refund", "ticket"):
             if requested_action(self.message) != op:
                 raise StopTurn(
@@ -133,7 +258,7 @@ class Steps:
         elif op == "handoff":
             raise StopTurn("HUMAN_PENDING", "Mình chuyển yêu cầu cho nhân viên.")
         else:
-            raise StopTurn("NEED_INPUT", "Bạn muốn tra đơn, kiểm tồn hay hỏi chính sách?")
+            self.converse()
 
     def draft(self) -> Draft:
         return Draft(
