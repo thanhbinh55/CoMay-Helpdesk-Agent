@@ -90,3 +90,15 @@ def test_ambiguous_replacement_or_wrong_id_preserves_the_existing_request(tmp_pa
     first = app.graph.run_turn(session, REFUND)
     app.graph.run_turn(session, text)
     assert [p.request_id for p in app.agent.pending()] == [first.request_id]
+
+
+def test_short_reference_can_cancel_its_own_proposal(tmp_path, session):
+    from gomay.models.scripted import say
+
+    from .scripts import REFUND, plan, returns
+
+    app = app_at(tmp_path, *returns(), plan(), say("Đã hủy yêu cầu."))
+    first = app.graph.run_turn(session, REFUND)
+    app.graph.run_turn(session, f"Hủy {first.request_id}")
+    assert not app.agent.pending()
+    assert not app.shop.snapshot()["operations"]

@@ -155,7 +155,7 @@ def wants_cancel(text: str) -> bool:
         return False
     return bool(
         re.search(
-            r"^thoi\b(?! gian| han)|\b(?:khong (?:doi|hoan|can|muon (?:doi|hoan)) nua|huy (?:yeu cau|phieu|di|giup)|"
+            r"^thoi\b(?! gian| han)|^huy (?:r[0-9]+|de nghi|viec doi|viec hoan)\b|\b(?:khong (?:doi|hoan|can|muon (?:doi|hoan)) nua|huy (?:yeu cau|phieu|di|giup)|"
             r"doi y|rut (?:lai )?yeu cau|de sau)\b",
             folded,
         )
