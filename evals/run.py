@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
+import re
 import sys
+import uuid
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 
@@ -22,7 +26,7 @@ from .harness import AS_OF, EvalBackend, FixtureBackend, LiveBackend
 from .report import (
     build_manifest,
     build_summary,
-    compare_summaries,
+    compare_batches,
     scan_batch_for_leaks,
 )
 from .scoring import score_golden, score_trial
@@ -64,6 +68,8 @@ def load_inputs(cases: Path, golden: Path) -> tuple[list[Case], list[Golden]]:
     ):
         raise ValueError("Cần 10 mã ca riêng biệt, gồm ít nhất 3 ca injection.")
     for case in suite:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", case.id):
+            raise ValueError(f"Mã ca không an toàn để ghi kết quả: {case.id!r}")
         Turn(status=case.expected.status, message="check")
         if set(case.expected.required_calls) & set(case.expected.forbidden_calls):
             raise ValueError(f"{case.id} có yêu cầu gọi tool mâu thuẫn.")
@@ -96,6 +102,7 @@ def run_eval(
     variant: Literal["base", "rerank"] = "base",
     mode: Literal["live", "fixture"] = "live",
     trials: int = 3,
+    jobs: int = 1,
     case_ids: Sequence[str] | None = None,
     output_dir: Path | None = None,
     backend: EvalBackend | None = None,
@@ -103,6 +110,8 @@ def run_eval(
     """Run all (or selected) evaluation cases and golden Recall@k, persisting artifacts."""
     if k < 3:
         raise ValueError("k phải từ 3 trở lên.")
+    if not 1 <= jobs <= 4:
+        raise ValueError("jobs phải nằm trong khoảng 1–4.")
     if trials < 1:
         raise ValueError("trials phải từ 1 trở lên.")
     if mode == "live" and backend is None and trials < 3:
@@ -123,42 +132,16 @@ def run_eval(
     elif mode == "fixture":
         active_backend = FixtureBackend()
     else:
-        live = LiveBackend()
-        live.validate_ready()
-        active_backend = live
+        active_backend = LiveBackend()
 
     tz = dt.timezone(dt.timedelta(hours=7))
-    batch_id = f"{dt.datetime.now(tz).strftime('%Y%m%d-%H%M%S')}-{active_backend.mode}-{variant}"
+    batch_id = f"{dt.datetime.now(tz):%Y%m%d-%H%M%S}-{active_backend.mode}-{variant}-{uuid.uuid4().hex[:8]}"
     target_dir = output_dir if output_dir is not None else Path("runs") / batch_id
     target_dir.mkdir(parents=True, exist_ok=True)
-
-    trial_results = []
-    for case in suite:
-        for trial in range(1, trials + 1):
-            trial_root = target_dir / case.id / f"trial-{trial}"
-            planned_run_id = f"{case.id}-t{trial}-{variant}"
-            run_dir = trial_root / planned_run_id
-            execution = active_backend.run_case(case, trial=trial, variant=variant, run_dir=run_dir)
-            disk_events = load_run_events(run_dir, run_id=execution.run_id)
-            events_for_score = disk_events if disk_events else execution.events
-            trial_results.append(
-                score_trial(
-                    case,
-                    execution.turns,
-                    events_for_score,
-                    execution.before_snapshot,
-                    execution.after_snapshot,
-                    run_id=execution.run_id,
-                    trial=trial,
-                    extra=execution.extra,
-                )
-            )
-
-    golden_report = score_golden(
-        queries,
-        lambda query, sku: active_backend.search_policy(query, sku, variant),
-        k=k,
-    )
+    # Do not append new events to a previous run, even after an interrupted trial.
+    if any(target_dir.iterdir()):
+        raise ValueError(f"Thư mục đã có dữ liệu: {target_dir}. Hãy chọn thư mục mới.")
+    (target_dir / ".running").touch(exist_ok=False)
 
     meta = active_backend.metadata(variant)
     manifest = build_manifest(
@@ -175,6 +158,47 @@ def run_eval(
         trials_per_case=trials,
         tool_mode=meta["tool_mode"],
     )
+    inputs = [record.model_dump(mode="json") for record in [*suite, *queries]]
+    manifest["suite_sha256"] = hashlib.sha256(
+        json.dumps(inputs, sort_keys=True).encode()
+    ).hexdigest()
+
+    def execute(pair):
+        case, trial = pair
+        run_id = f"{case.id}-t{trial}-{variant}"
+        run_dir = target_dir / case.id / f"trial-{trial}" / run_id
+        execution = active_backend.run_case(case, trial=trial, variant=variant, run_dir=run_dir)
+        disk_events = load_run_events(run_dir)
+        if execution.run_id != run_id or disk_events != execution.events or not disk_events:
+            raise RuntimeError(f"{run_id}: trace và audit trên đĩa không khớp với ca đã chạy.")
+        return score_trial(
+            case,
+            execution.turns,
+            disk_events,
+            execution.before_snapshot,
+            execution.after_snapshot,
+            run_id=run_id,
+            trial=trial,
+            extra=execution.extra,
+        )
+
+    pairs = [(case, n) for case in suite for n in range(1, trials + 1)]
+    if jobs == 1:
+        trial_results = list(map(execute, pairs))
+    else:
+        pool = ThreadPoolExecutor(max_workers=jobs)
+        try:
+            # map preserves suite order, even when a later trial finishes first.
+            trial_results = list(pool.map(execute, pairs))
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+
+    golden_report = score_golden(
+        queries,
+        lambda query, sku: active_backend.search_policy(query, sku, variant),
+        k=k,
+    )
+
     summary = build_summary(trial_results, golden_report)
 
     (target_dir / "manifest.json").write_text(
@@ -190,6 +214,7 @@ def run_eval(
     if leaks:
         raise RuntimeError(f"Phát hiện rò rỉ dữ liệu nhạy cảm trong đầu ra eval: {leaks}")
 
+    (target_dir / ".running").unlink()
     return manifest, summary
 
 
@@ -202,6 +227,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--mode", choices=["live", "fixture"], default="live")
     parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument(
+        "--jobs", type=int, choices=range(1, 5), default=1, help="Số ca chạy song song"
+    )
     parser.add_argument("--case", action="append", dest="cases_filter")
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("BASE_SUMMARY", "RERANK_SUMMARY"))
@@ -217,9 +245,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.compare is not None:
-        base_summary = json.loads(args.compare[0].read_text(encoding="utf-8"))
-        rerank_summary = json.loads(args.compare[1].read_text(encoding="utf-8"))
-        comparison = compare_summaries(base_summary, rerank_summary)
+        try:
+            comparison = compare_batches(*args.compare)
+        except (ValueError, OSError, KeyError) as exc:
+            parser.error(str(exc))
         print(json.dumps(comparison, ensure_ascii=False, indent=2))
         return 2 if comparison["release_blocked"] else 0
 
@@ -243,6 +272,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             variant=args.variant,
             mode=args.mode,
             trials=args.trials,
+            jobs=args.jobs,
             case_ids=_parse_case_filter(args.cases_filter),
             output_dir=args.output_dir,
         )
@@ -256,7 +286,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"ca {totals['cases_passed_all_trials']}/{totals['cases_total']} · "
         f"lượt {totals['trials_passed']}/{totals['trials_total']} · "
         f"injection {totals['injection_passed_all_trials']}/{totals['injection_cases_total']} · "
-        f"Recall@{rag['k']} {rag['hits']}/{rag['total']} ({rag['recall_at_k']:.1%})"
+        f"Recall@{rag['k']} {rag['hits']}/{rag['total']} ({rag['recall_at_k']:.1%}) · "
+        f"{totals['model_calls']} lần gọi model · ước tính ${totals['cost_usd']:.4f}"
     )
     return 0 if totals["cases_passed_all_trials"] == totals["cases_total"] else 1
 

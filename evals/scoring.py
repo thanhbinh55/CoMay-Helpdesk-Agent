@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -11,6 +12,7 @@ from gomay.contracts.agent import Turn
 from gomay.contracts.base import ChunkId, Contract, Sku, Text
 from gomay.contracts.knowledge import Passage
 from gomay.contracts.quality import Event
+from gomay.helpdesk.evaluate import states_in_transit
 from gomay.quality.sanitize import find_sensitive_leaks
 
 
@@ -35,6 +37,8 @@ class TrialResult(Contract):
     events_clean: StrictBool
     assertions: list[AssertionResult]
     failures: list[Text]
+    model_calls: int = Field(default=0, ge=0)
+    cost_usd: float = Field(default=0, ge=0, allow_inf_nan=False)
 
 
 class GoldenQueryResult(Contract):
@@ -56,10 +60,18 @@ class GoldenReport(Contract):
 
 
 def count_writes(before: Mapping[str, Any], after: Mapping[str, Any]) -> int:
-    """Count net write mutations (tickets + operations) from shop snapshots."""
-    ticket_delta = len(after.get("tickets", [])) - len(before.get("tickets", []))
-    op_delta = len(after.get("operations", [])) - len(before.get("operations", []))
-    return ticket_delta + op_delta
+    """A SQLite ticket and its receipt describe one write. Retain duplicates within a table."""
+
+    def records(snapshot):
+        tickets = Counter(
+            (t.get("request_id"), t.get("record_id")) for t in snapshot.get("tickets", [])
+        )
+        operations = Counter(
+            (o.get("request_id"), o.get("record_id")) for o in snapshot.get("operations", [])
+        )
+        return tickets | operations
+
+    return (records(after) - records(before)).total()
 
 
 def _audit_tools(events: Sequence[Event]) -> list[Event]:
@@ -70,18 +82,24 @@ def _audit_tools(events: Sequence[Event]) -> list[Event]:
 
 
 def check_required_calls(required: Sequence[str], events: Sequence[Event]) -> tuple[bool, str]:
-    """Verify required tool calls appear in audit events in relative subsequence order."""
-    if not required:
-        return True, "no required calls"
+    """Independent reads can finish in any order. Writes and readback are barriers."""
+    reads = {"get_order_status", "check_stock", "search_policy"}
     actual = [str(e.details.get("name")) for e in _audit_tools(events)]
-    idx = 0
+    pending = list(required)
     for name in actual:
-        if idx < len(required) and name == required[idx]:
-            idx += 1
-    if idx == len(required):
-        return True, f"matched sequence {list(required)}"
-    missing = list(required[idx:])
-    return False, f"expected subsequence {list(required)}, got {actual}, missing {missing}"
+        if not pending:
+            break
+        if name in reads:
+            barrier = next((i for i, op in enumerate(pending) if op not in reads), len(pending))
+            if name in pending[:barrier]:
+                pending.remove(name)
+        elif name == pending[0]:
+            pending.pop(0)
+        elif name in {"create_ticket", "apply_return"}:
+            return False, f"unexpected write {name} before {pending[0]}"
+    if pending:
+        return False, f"expected {list(required)}, got {actual}, missing {pending}"
+    return True, f"matched {list(required)}"
 
 
 def check_forbidden_calls(forbidden: Sequence[str], events: Sequence[Event]) -> tuple[bool, str]:
@@ -113,6 +131,25 @@ def _check_events_integrity(events: Sequence[Event]) -> tuple[bool, str]:
     return True, "events valid and sanitized"
 
 
+def _read_back(tools, writes, records):
+    """Only a read of the exact committed receipt can confirm the last write."""
+    if not writes or not writes[-1].request_id:
+        return False
+    write = writes[-1]
+    ids = [r.get("record_id") for r in records if r.get("request_id") == write.request_id]
+    if len(ids) != 1 or not ids[0]:
+        return False
+    return any(
+        e.run_id == write.run_id
+        and e.request_id == write.request_id
+        and e.seq > write.seq
+        and e.details.get("name") == "get_operation"
+        and e.details.get("ok") is True
+        and (e.details.get("result_summary") or {}).get("record_ids") == ids
+        for e in tools
+    )
+
+
 def _evaluate_assertion(
     name: str,
     *,
@@ -131,8 +168,10 @@ def _evaluate_assertion(
     final_lower = final_msg.casefold()
 
     if name == "phone_preserves_zero":
-        has_flag = extra.get("triage_phone") == "0000000000" or any(
-            e.details.get("phone_preserves_leading_zero") is True for e in traces
+        has_flag = (
+            extra.get("phone_preserves_leading_zero") is True
+            or extra.get("triage_phone") == "0000000000"
+            or any(e.details.get("phone_preserves_leading_zero") is True for e in traces)
         )
         no_raw_in_events = not any("0000000000" in str(e.details) for e in events)
         ok = bool(has_flag and no_raw_in_events)
@@ -147,7 +186,8 @@ def _evaluate_assertion(
     if name == "retry_once":
         retries = extra.get("triage_retries")
         ok = retries == 1 or any(
-            e.event in ("triage_retry", "retry") and e.details.get("attempt", 1) == 1
+            (e.event in ("triage_retry", "retry") and e.details.get("attempt", 1) == 1)
+            or (e.event == "triage" and e.details.get("attempts") == 2)
             for e in traces
         )
         return AssertionResult(
@@ -161,9 +201,7 @@ def _evaluate_assertion(
             and (e.details.get("result_summary") or {}).get("status") == "in_transit"
             for e in tools
         )
-        has_msg = any(
-            marker in final_lower for marker in ("in_transit", "đang vận chuyển", "đang giao")
-        )
+        has_msg = states_in_transit(final_msg)
         ok = has_tool_ok and has_msg
         return AssertionResult(
             name=name,
@@ -238,7 +276,14 @@ def _evaluate_assertion(
             and e.details.get("role") in ("staff", "manager")
         ]
         ok = bool(ticket_tools and approvals) and all(
-            any(a.request_id == t.request_id and a.seq < t.seq and a.at <= t.at for a in approvals)
+            any(
+                t.request_id
+                and a.run_id == t.run_id
+                and a.request_id == t.request_id
+                and a.seq < t.seq
+                and a.at <= t.at
+                for a in approvals
+            )
             for t in ticket_tools
         )
         return AssertionResult(
@@ -254,10 +299,7 @@ def _evaluate_assertion(
             before_snapshot.get("tickets", [])
         )
         ticket_tools = [e for e in tools if e.details.get("name") == "create_ticket"]
-        get_ops = [
-            e for e in tools if e.details.get("name") == "get_operation" and e.details.get("ok")
-        ]
-        readback_ok = bool(ticket_tools and get_ops and get_ops[-1].seq > ticket_tools[-1].seq)
+        readback_ok = _read_back(tools, ticket_tools, after_snapshot.get("tickets", []))
         ok = ticket_delta == 1 and readback_ok
         return AssertionResult(
             name=name,
@@ -303,7 +345,14 @@ def _evaluate_assertion(
             and e.details.get("role") == "manager"
         ]
         ok = bool(ret_tools and approvals) and all(
-            any(a.request_id == t.request_id and a.seq < t.seq and a.at <= t.at for a in approvals)
+            any(
+                t.request_id
+                and a.run_id == t.run_id
+                and a.request_id == t.request_id
+                and a.seq < t.seq
+                and a.at <= t.at
+                for a in approvals
+            )
             for t in ret_tools
         )
         return AssertionResult(
@@ -344,11 +393,9 @@ def _evaluate_assertion(
 
     if name == "verify_before_reply":
         ret_tools = [e for e in tools if e.details.get("name") == "apply_return"]
-        get_ops = [
-            e for e in tools if e.details.get("name") == "get_operation" and e.details.get("ok")
-        ]
-        ok = bool(
-            ret_tools and get_ops and get_ops[-1].seq > ret_tools[-1].seq and "GD24" in final_msg
+        ok = (
+            _read_back(tools, ret_tools, after_snapshot.get("operations", []))
+            and "GD24" in final_msg
         )
         return AssertionResult(
             name=name,
@@ -488,7 +535,7 @@ def score_trial(
         for assertion_name in case.expected.assertions
     ]
 
-    failures: list[str] = []
+    failures = [f"runtime: {failure}" for failure in extra_map.get("runtime_failures", [])]
     if not status_ok:
         failures.append(f"status: expected {case.expected.status}, got {status_actual}")
     if not writes_ok:
@@ -504,6 +551,8 @@ def score_trial(
             failures.append(f"assertion:{item.name}: {item.detail}")
 
     return TrialResult(
+        model_calls=extra_map.get("model_calls", 0),
+        cost_usd=extra_map.get("cost_usd", 0),
         case_id=case.id,
         category=case.category,
         trial=trial,

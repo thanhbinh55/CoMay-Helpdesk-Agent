@@ -396,7 +396,12 @@ class HelpdeskAgent:
             del self._active[thread_key(session)]
 
     def _host(self, session: Session, thread: Thread) -> Host:
-        host = Host(session=session, shop=self.shop, emit=self.events.emit)
+        host = Host(
+            session=session,
+            shop=self.shop,
+            emit=self.events.emit,
+            filtered_refs=frozenset(self.policies.removed),
+        )
         host.pending_ids = {p.request.request_id for p in pending_approvals(thread)}
         host.frozen = self.desk.unsettled_request(session.customer_id)
         for event in thread.of_type("tool.result"):

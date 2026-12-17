@@ -157,7 +157,7 @@ Harness nhận mọi phần qua hợp đồng v1, nên thay từng phần đư�
 
 - `uv run --locked python -m gomay eval --trials 3` chạy các ca với model thật trên cửa hàng tạm. Dùng `--variant base` hoặc `--variant rerank` trước `eval`.
 - `uv run --locked python -m evals.run --mode fixture --variant rerank` chạy kịch bản mô phỏng của D2. Cả hai cấu hình dùng chung chỉ mục và cách tìm tài liệu của B. Kết quả mô phỏng chỉ dùng để kiểm tra bộ chấm.
-- `evals.run --mode live` chưa nối với cửa hàng của harness. Dùng lệnh `gomay eval` cho tới khi có bộ nối này.
+- [`evals.run --mode live`](../../runs/README.md) dùng cùng LangGraph, bộ nhớ và cửa hàng SQLite của CLI. Bộ chấm đối chiếu trace, audit, trạng thái cửa hàng và câu trả lời. Mỗi ca có thư mục tạm riêng, kể cả khi chạy song song.
 
 ## Nguồn thiết kế
 

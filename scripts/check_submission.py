@@ -54,6 +54,25 @@ def main():
         run(*uv, "ruff", "check", ".")
         run(*uv, "pytest", "-q")
         run(*uv, "python", "-m", "evals.run", "--check")
+        # Verify the whole report pipeline without a provider key or paid model calls.
+        evaluate = [*uv, "python", "-m", "evals.run"]
+        summaries = []
+        for variant in ("base", "rerank"):
+            batch = Path(temp) / variant
+            run(
+                *evaluate,
+                "--mode",
+                "fixture",
+                "--variant",
+                variant,
+                "--jobs",
+                "2",
+                "--output-dir",
+                str(batch),
+            )
+            run(*evaluate, "--scan-dir", str(batch))
+            summaries.append(str(batch / "summary.json"))
+        run(*evaluate, "--compare", *summaries)
         cli = [*uv, "python", "-m", "gomay"]
         for stock in ("available", "empty", "timeout"):
             run(*cli, "demo", "--stock", stock)

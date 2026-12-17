@@ -9,3 +9,23 @@ def test_unreachable_model_is_not_counted_as_an_agent_failure():
     trial = run_case(case, model)
     assert not trial.passed and not trial.valid
     assert trial.failures == ["model không phản hồi (model_rate_limit)"]
+
+
+def test_in_transit_paraphrases_and_negation():
+    from gomay.helpdesk.evaluate import states_in_transit
+
+    for phrase in (
+        "đang trong quá trình vận chuyển",
+        "đang được giao",
+        "đang trên đường",
+        "in_transit",
+    ):
+        assert states_in_transit(f"Đơn GM1025 {phrase}.")
+    for phrase in (
+        "không còn đang giao",
+        "chưa được vận chuyển",
+        "phí vận chuyển",
+        "nếu đang vận chuyển",
+        "sẽ giao hàng",
+    ):
+        assert not states_in_transit(f"Đơn GM1025 {phrase}.")

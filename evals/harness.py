@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
-import importlib
-import inspect
+import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -98,7 +97,7 @@ class FixtureBackend:
 
     def metadata(self, variant: Literal["base", "rerank"]) -> dict[str, Any]:
         return {
-            "model_id": f"fixture-deterministic-{variant}",
+            "model_id": "fixture-deterministic",
             "embedding_model_id": self.policies.embedding_model_id,
             "prompt_version": "v1-fixture",
             "skill_versions": {"support": "v1", "returns": "v1"},
@@ -781,51 +780,69 @@ class FixtureBackend:
 
 
 class LiveBackend:
-    """Live evaluation backend wired to merged A/B/C modules (never fakes live runs)."""
+    """Exercise the same isolated LangGraph application as gomay eval."""
 
-    mode: Literal["fixture", "live"] = "live"
+    mode: Literal["live"] = "live"
 
-    _REQUIRED_STUBS = (
-        ("gomay.agent.planner", "model_call"),
-        ("gomay.agent.runtime", "Runtime.resume"),
-        ("gomay.knowledge.memory", "remember"),
-        ("gomay.shop.returns", "propose"),
-    )
+    def __init__(self):
+        from gomay.models.config import ConfigError, model_from_env
 
-    def validate_ready(self) -> None:
-        unmerged: list[str] = []
-        for module_name, symbol_path in self._REQUIRED_STUBS:
-            module = importlib.import_module(module_name)
-            obj: Any = module
-            for attr in symbol_path.split("."):
-                obj = getattr(obj, attr)
-            src = inspect.getsource(obj)
-            if "raise NotImplementedError" in src:
-                unmerged.append(f"{module_name}.{symbol_path}")
-        if unmerged:
-            raise RuntimeError(
-                "Chưa thể chạy --mode live vì các module tích hợp A/B/C chưa triển khai: "
-                + ", ".join(unmerged)
-                + ". Dùng --mode fixture để chạy kiểm thử nội bộ không trộn kết quả thật."
-            )
+        try:
+            self.model = model_from_env()
+        except ConfigError as exc:
+            raise RuntimeError(f"{exc} Dùng --mode fixture để thử ngoại tuyến.") from exc
+        self.policies = Policies()
 
-    def metadata(self, variant: Literal["base", "rerank"]) -> dict[str, Any]:
-        self.validate_ready()
-        raise RuntimeError("Live metadata requires merged A/B/C implementations.")
+    def metadata(self, variant):
+        from gomay.helpdesk import prompts
+        from gomay.helpdesk.agent import ROOT
 
-    def search_policy(
-        self, query: str, sku: str | None, variant: Literal["base", "rerank"]
-    ) -> list[Passage]:
-        self.validate_ready()
-        raise RuntimeError("Live search_policy requires merged B implementation.")
+        def digest(data):
+            return hashlib.sha256(data).hexdigest()[:16]
 
-    def run_case(
-        self,
-        case: Any,
-        *,
-        trial: int,
-        variant: Literal["base", "rerank"],
-        run_dir: Path,
-    ) -> TrialExecution:
-        self.validate_ready()
-        raise RuntimeError("Live run_case requires merged A/B/C implementations.")
+        return {
+            "model_id": self.model.info.name,
+            "embedding_model_id": self.policies.embedding_model_id,
+            "prompt_version": digest(Path(prompts.__file__).read_bytes()),
+            "skill_versions": {
+                p.parent.name: digest(p.read_bytes())
+                for p in sorted((ROOT / "skills").glob("*/SKILL.md"))
+            },
+            "policy_version": digest(
+                json.dumps(
+                    [p.model_dump(mode="json") for p in self.policies.chunks], sort_keys=True
+                ).encode()
+            ),
+            "tool_mode": "sqlite",
+        }
+
+    def search_policy(self, query, sku, variant):
+        return self.policies.with_variant(variant).search_policy(query, sku)
+
+    def run_case(self, case, *, trial, variant, run_dir):
+        from gomay.helpdesk.evaluate import run_case
+
+        label = f"t{trial}-{variant}"
+        run_id = f"{case.id}-{label}"
+        result = run_case(case.model_dump(mode="json"), self.model, variant=variant, label=label)
+        log = EventLog(run_dir)
+        # One evaluation trial can span several customer sessions (E03).
+        # Preserve the original turn coordinates when numbering the combined timeline.
+        for event in result.events:
+            details = {**event.details, "source_run_id": event.run_id, "source_seq": event.seq}
+            log.emit(event.model_copy(update={"run_id": run_id, "details": details}))
+        if not result.valid:
+            raise RuntimeError(f"{run_id}: model không phản hồi. Đã lưu trace, đợt đo chưa hợp lệ.")
+        return TrialExecution(
+            run_id=run_id,
+            turns=result.turns,
+            events=log.events,
+            before_snapshot=result.before,
+            after_snapshot=result.after,
+            extra={
+                **result.evidence,
+                "runtime_failures": result.failures,
+                "model_calls": result.model_calls,
+                "cost_usd": result.cost_usd,
+            },
+        )

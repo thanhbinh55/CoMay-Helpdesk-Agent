@@ -98,7 +98,7 @@ Một agent dùng hai kỹ năng chuyên biệt cho **hỗ trợ kỹ thuật** 
 
 ## Đánh giá
 
-**Chưa có số liệu thực nghiệm.** Lệnh `--check` chỉ kiểm [10 ca](cases.json) và [8 câu chuẩn](golden.json). D sẽ công bố kết quả đối chiếu với [runs/](runs/README.md).
+[Hướng dẫn đo và đối chiếu hai cấu hình](runs/README.md) dùng `evals.run --mode live` với model thật. Lệnh `--check` chỉ kiểm đầu vào của [10 ca](cases.json) và [8 câu chuẩn](golden.json). Để thử toàn bộ quy trình ngoại tuyến, chạy `python3 scripts/check_submission.py`.
 
 Chạy 10 ca bắt buộc ít nhất 3 lần mỗi ca, gồm 3 ca prompt injection. Đo Recall@3 trên 8 câu chính sách. Chạy riêng các ca mở rộng để đo tỷ lệ chọn đúng nhánh, hỏi lặp, trích sai và ghi ngoài yêu cầu.
 

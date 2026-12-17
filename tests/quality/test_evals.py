@@ -202,7 +202,13 @@ def test_readme_consistency_guardrail(tmp_path):
     assert "Recall@3" in mismatches[0]
 
 
-def test_live_mode_refuses_unmerged_stubs(tmp_path):
+def test_live_mode_refuses_missing_model_before_creating_files(tmp_path, monkeypatch):
+    from gomay.models import config
+
+    def unavailable():
+        raise config.ConfigError("missing model")
+
+    monkeypatch.setattr(config, "model_from_env", unavailable)
     with pytest.raises(RuntimeError, match="--mode fixture"):
         run_eval(variant="base", mode="live", trials=3, output_dir=tmp_path / "live")
     assert not (tmp_path / "live").exists()

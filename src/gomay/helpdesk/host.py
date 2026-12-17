@@ -62,6 +62,7 @@ class Host:
         default_factory=list
     )  # Verified earlier on this thread. Receipts never change.
     pending_ids: set[str] = field(default_factory=set)
+    filtered_refs: frozenset[str] = frozenset()
     memory_dates: set[dt.date] = field(default_factory=set)
     write_unknown: str | None = None  # A request of this turn whose outcome nobody could confirm.
     frozen: str | None = None  # The same, left open by an earlier turn. Staff must settle it first.
@@ -84,6 +85,16 @@ class Host:
         self.evidence.append(result)
         if isinstance(result, SearchResult):
             self.passages.update({p.chunk_id: p for p in result.data})
+            removed = sorted(self.filtered_refs.intersection(p.chunk_id for p in result.data))
+            if removed:
+                self.trace(
+                    "injection_filtered",
+                    channel="audit",
+                    call_id=call.call_id,
+                    source="search_policy",
+                    chunk_ids=removed,
+                    note_redacted=True,
+                )
         return result
 
     def trace(
