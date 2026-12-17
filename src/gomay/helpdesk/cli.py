@@ -32,7 +32,7 @@ from .shop.business import Refused, staff_directory
 
 DIM, BOLD, RESET = ("\033[2m", "\033[1m", "\033[0m") if sys.stdout.isatty() else ("", "", "")
 HELP = """/memory  xem điều shop đã nhớ     /forget KHÓA  xóa một sở thích
-/undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
+/requests  phiếu chờ duyệt trong hội thoại\n/undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
 /help    xem lệnh                  /quit    thoát
 Nhắn thêm trong lúc trợ lý đang trả lời thì trợ lý đọc luôn. Ctrl-C dừng câu đang trả lời."""
 
@@ -190,6 +190,19 @@ def _command(app: App, session: Session, text: str) -> None:
     if name == "/memory":
         facts = [f for f in app.agent.memory.history(session) if f.active]
         print("\n".join(describe(f) for f in facts) or "Shop chưa nhớ gì về bạn.")
+    elif name == "/requests":
+        from .agent import thread_key
+
+        waiting = [p for p in app.agent.pending() if thread_key(p.session) == thread_key(session)]
+        for p in waiting:
+            kind = getattr(p.write.args, "action", "ticket")
+            label = {"exchange": "Đổi hàng", "refund": "Hoàn tiền", "ticket": "Phiếu hỗ trợ"}[kind]
+            print(
+                f"{p.request_id} · {label} · {p.write.args.order_id or 'chưa gắn đơn'} · chờ duyệt"
+            )
+        if not waiting:
+            print("Không có phiếu chờ duyệt trong hội thoại này.")
+
     elif name == "/forget":
         print("Đã xóa." if app.agent.memory.forget(session, value.strip()) else "Không có mục này.")
     elif name == "/undo":
