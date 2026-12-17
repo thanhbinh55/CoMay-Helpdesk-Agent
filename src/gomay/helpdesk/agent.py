@@ -7,7 +7,6 @@ so any method may run in a new process.
 
 import re
 import threading
-from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -39,6 +38,7 @@ from .checks import AnswerCheck, AskBack, Verifier
 from .desk import StaffDesk
 from .events import EventSink
 from .host import Host, Shop
+from .locking import exclusive
 from .policy import Authority, WriteIntent, requested_writes
 from .prompts import SYSTEM
 from .remember import MemoryPlugin, SkillActivation, SupportCase
@@ -169,9 +169,13 @@ class HelpdeskAgent:
         self.observers = list(observers)
         self.library = SkillLibrary(skills)
         self.guide = SupportGuide(policies)
-        self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self._active: dict[str, AgentLoop] = {}
-        self.last_phone: str | None = None  # In memory only, for hosts that need to call back.
+        self._local = threading.local()
+
+    @property
+    def last_phone(self) -> str | None:
+        """The last callback number on the calling thread. It never enters a log."""
+        return getattr(self._local, "phone", None)
 
     def _loop(self) -> AgentLoop:
         """A fresh loop per turn. Plugins keep per-turn state, so turns of two customers never share one."""
@@ -230,12 +234,13 @@ class HelpdeskAgent:
         """Answer one customer message."""
         text, phone = take_phone(clean(message))
         text = redact(text)
+        self._local.phone = phone
         with self._thread(session) as thread:
             case = self.desk.current(session)
             if case and case.status == "HUMAN_ACTIVE":
                 return self._with_staff(thread, case.assigned_to, text)
             host = self._host(session, thread)
-            host.phone = self.last_phone = phone
+            host.phone = phone
             with self._running(session) as loop:
                 return self._turn(loop.run(thread, text, signal=signal, host=host), host)
 
@@ -295,9 +300,7 @@ class HelpdeskAgent:
     def steer(self, session: Session, text: str) -> bool:
         """Add a message to the turn that is running for this thread. False when none is."""
         loop = self._active.get(_key(session))
-        if loop:
-            loop.steer(redact(clean(text)))
-        return loop is not None
+        return loop is not None and loop.steer(redact(clean(text)))
 
     def open_thread(self, session: Session) -> Thread:
         """Threads are stored per customer, so equal thread names of two customers never meet."""
@@ -315,8 +318,12 @@ class HelpdeskAgent:
 
     @contextmanager
     def _thread(self, session: Session) -> Iterator[Thread]:
-        """One turn at a time per thread."""
-        with self._locks[_key(session)]:
+        """A write with an unclear outcome blocks all threads of the same customer."""
+        key = quote(log_id(session.customer_id), safe="")
+        with exclusive(
+            self.threads.directory / ".locks" / f"{key}.lock",
+            timeout=self.settings.max_seconds + 10,
+        ):
             yield self.open_thread(session)
 
     @contextmanager

@@ -11,8 +11,8 @@ process, from nothing but the log.
 
 import json
 import logging
-import queue
 import re
+import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -104,21 +104,32 @@ class AgentLoop:
         self.permissions = permissions
         self.approver = approver
         self.finalizer = finalizer
-        self._inbox: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._inbox: list[str] = []
+        self._lock = threading.Lock()
+        self._accepting = False
 
     # --- callable from other threads ---
 
-    def steer(self, text: str) -> None:
-        """The customer wrote again while the agent works. The model reads it at the next step."""
-        self._inbox.put(text)
+    def steer(self, text: str) -> bool:
+        """False means the host must start a new turn for this message."""
+        with self._lock:
+            if not self._accepting:
+                return False
+            self._inbox.append(text)
+            return True
 
     def take_unread(self) -> list[str]:
-        texts = []
-        while True:
-            try:
-                texts.append(self._inbox.get_nowait())
-            except queue.Empty:
-                return texts
+        with self._lock:
+            unread, self._inbox = self._inbox, []
+            return unread
+
+    def _seal_if_empty(self) -> bool:
+        # Atomically decide which side of the last answer the next message belongs to.
+        with self._lock:
+            if self._inbox:
+                return False
+            self._accepting = False
+            return True
 
     # --- entry points ---
 
@@ -136,6 +147,8 @@ class AgentLoop:
         self, session: Session, text: str, *, signal: AbortSignal | None = None, host: Any = None
     ) -> RunResult:
         """One full turn. Always returns, unless the log itself cannot be written."""
+        with self._lock:
+            self._accepting = True
         session.start_turn(text)
         return self._guarded(self.new_run(session, signal, host), lambda run: self._open(run, text))
 
@@ -196,6 +209,8 @@ class AgentLoop:
         except Exception as error:
             log.exception("The harness failed")
             stop = Stop(StopReason.STUCK, "harness_error", type(error).__name__)
+        with self._lock:
+            self._accepting = False
         return self._finish(run, stop)
 
     def _open(self, run: RunState, text: str) -> Stop:
@@ -258,13 +273,14 @@ class AgentLoop:
             run.session.append("step.started")
 
             reply = self._ask_model(run)
+            run.signal.check()
             if reply.tool_calls:
                 if stop := self._run_tools(run, reply):
                     return stop
                 continue
             verdict = self._judge(run, reply)
             if isinstance(verdict, Stop):
-                if verdict.answer is None or self._inbox.empty():
+                if verdict.answer is None or self._seal_if_empty():
                     return verdict
                 verdict = Retry(
                     "Câu trả lời vừa rồi CHƯA được gửi vì khách mới nhắn thêm. Đọc tin nhắn mới bên dưới rồi "
@@ -323,7 +339,7 @@ class AgentLoop:
         parked: list[ApprovalRequest] = []
         planned = [(call, *self._plan(run, reply, call, parked)) for call in reply.tool_calls]
         self._execute(run, planned)
-        if parked:
+        if parked and self._seal_if_empty():
             return Stop(StopReason.WAITING, "approval", parked[0].request_id)
         return None
 
@@ -375,6 +391,10 @@ class AgentLoop:
         if not isinstance(outcome, PreparedCall):
             return _signature(call, None), outcome
         signature, tool = _signature(call, outcome), outcome.tool
+        if tool.writes and self._inbox:
+            return signature, failure(
+                "new_message", "Khách vừa nhắn thêm. Đọc lại trước khi lập yêu cầu."
+            )
         access = self.permissions.check(tool.name, tool.side_effect)
         if access is Access.DENY:
             return signature, failure("forbidden", "Công cụ này không được dùng ở đây.")
