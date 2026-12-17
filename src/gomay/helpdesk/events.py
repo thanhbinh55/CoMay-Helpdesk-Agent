@@ -3,7 +3,7 @@
 Share D1's redaction rules while keeping the cross-process lock and crash recovery of the CLI.
 """
 
-import json
+import os
 import threading
 from collections import defaultdict
 from contextlib import nullcontext
@@ -41,8 +41,17 @@ class EventSink:
                 last = self._last(run_id) if folder else self._seq[run_id]
                 event = event.model_copy(update={"seq": last + 1})
                 if folder:
-                    with (folder / f"{event.channel}.jsonl").open("a", encoding="utf-8") as file:
+                    path = folder / f"{event.channel}.jsonl"
+                    fd = os.open(
+                        path,
+                        os.O_APPEND | os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+                        0o600,
+                    )
+                    with os.fdopen(fd, "a", encoding="utf-8") as file:
                         file.write(event.model_dump_json() + "\n")
+                        if event.channel == "audit":
+                            file.flush()
+                            os.fsync(file.fileno())
                 self._seq[run_id] = event.seq
                 self.events.append(event)
 
@@ -52,19 +61,32 @@ class EventSink:
     def _path(self, run_id: str) -> Path:
         if not run_id or run_id.startswith(".") or any(c in run_id for c in "/\\:"):
             raise ValueError(f"Mã lượt chạy không hợp lệ: {run_id!r}.")
-        return self.directory / run_id
+        folder = self.directory / run_id
+        if folder.is_symlink() or (folder / ".lock").is_symlink():
+            raise ValueError("Đường dẫn nhật ký không hợp lệ.")
+        return folder
 
     def _last(self, run_id: str) -> int:
         """Keep numbering after a restart (E07)."""
         if not self.directory:
             return 0
         last = 0
-        for path in self._path(run_id).glob("*.jsonl"):
+        for channel in ("trace", "audit"):
+            path = self._path(run_id) / f"{channel}.jsonl"
+            if path.is_symlink():
+                raise ValueError("Từ chối ghi qua liên kết nhật ký.")
+
+            if not path.exists():
+                continue
+
             raw = path.read_bytes()
             complete = raw[: raw.rfind(b"\n") + 1]
             if len(complete) != len(raw):
                 with path.open("r+b") as file:
                     file.truncate(len(complete))
             if complete:
-                last = max(last, json.loads(complete.rstrip().rsplit(b"\n", 1)[-1])["seq"])
+                previous = Event.model_validate_json(complete.rstrip().rsplit(b"\n", 1)[-1])
+                if previous.run_id != run_id or previous.channel != channel:
+                    raise ValueError("Nhật ký thuộc lượt chạy hoặc kênh khác.")
+                last = max(last, previous.seq)
         return last

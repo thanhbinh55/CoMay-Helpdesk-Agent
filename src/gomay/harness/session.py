@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .privacy import scrub
+from .privacy import log_id, scrub
 from .types import Message, ToolCall, Usage
 
 log = logging.getLogger(__name__)
@@ -85,7 +85,7 @@ class Session:
         path: Path | None = None,
         observers: Iterable[Observer] = (),
     ) -> None:
-        self.thread_id = thread_id or f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+        self.thread_id = thread_id or f"{datetime.now():%Y%m%dT%H%M%S}-{secrets.token_hex(6)}"
         self.path = path
         self.observers = list(observers)
         self.events: list[LogEvent] = []
@@ -184,6 +184,8 @@ class Session:
 
     def _event(self, seq: int, type: str, data: dict[str, Any]) -> LogEvent:
         now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        if type == "thread.started":
+            data = {**data, "storage_id": log_id(self.thread_id)}
         return LogEvent(seq, now, self.turn, self.step, type, scrub(data))
 
     def _write(self, event: LogEvent) -> None:
@@ -191,7 +193,9 @@ class Session:
             return
         line = (json.dumps(asdict(event), ensure_ascii=False) + "\n").encode()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(
+            self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600
+        )
         with os.fdopen(fd, "ab") as file:
             if file.seek(0, os.SEEK_END) != self._size:
                 raise SessionError(f"Hội thoại {self.thread_id} đang được cửa sổ khác ghi vào.")
@@ -213,12 +217,23 @@ class Session:
     @classmethod
     def load(cls, path: Path, *, observers: Iterable[Observer] = ()) -> "Session":
         """Read a log. A half-written last line is cut off. Any other damage refuses to load."""
+        if path.is_symlink():
+            raise SessionError("Không mở liên kết tượng trưng làm hội thoại.")
+
         raw = path.read_bytes()
         complete = raw[: raw.rfind(b"\n") + 1]
         session = cls(path.stem, path=path, observers=observers)
         for number, line in enumerate(complete.splitlines()):
             try:
                 event = LogEvent(**json.loads(line))
+                if (
+                    not isinstance(event.type, str)
+                    or not isinstance(event.data, dict)
+                    or not isinstance(event.ts, str)
+                    or any(type(v) is not int or v < 0 for v in (event.seq, event.turn, event.step))
+                ):
+                    raise ValueError("invalid log envelope")
+
                 event = replace(event, data=scrub(event.data))
             except (ValueError, TypeError) as error:
                 raise SessionError(f"{path.name} hỏng ở dòng {number + 1}.") from error
@@ -227,12 +242,31 @@ class Session:
                 raise SessionError(f"{path.name} dòng {number + 1}: sự kiện lạ hoặc sai thứ tự.")
             if number == 0 and event.data.get("version") != FORMAT_VERSION:
                 raise SessionError(f"{path.name} dùng định dạng của phiên bản khác.")
+            if number == 0 and (
+                event.type != "thread.started"
+                or (
+                    event.data["storage_id"] != scrub(log_id(path.stem))
+                    if "storage_id" in event.data
+                    else event.data.get("thread_id") != scrub(path.stem)
+                )
+            ):
+                raise SessionError(f"{path.name} không khớp mã hội thoại gốc.")
+
             session.turn, session.step = event.turn, event.step
-            session._apply(event)
+            try:
+                session._apply(event)
+            except (TypeError, ValueError, AttributeError, KeyError, IndexError) as exc:
+                raise SessionError(f"{path.name} sai dữ liệu ở dòng {number + 1}.") from exc
         if not session.events:
             raise SessionError(f"{path.name} rỗng.")
         if len(complete) != len(raw):
-            path.write_bytes(complete)
+            # Truncate only the unfinished suffix. Never rewrite the valid prefix.
+            with path.open("r+b") as output:
+                if os.fstat(output.fileno()).st_size != len(raw):
+                    raise SessionError("Hội thoại thay đổi trong khi khôi phục.")
+                output.truncate(len(complete))
+                output.flush()
+                os.fsync(output.fileno())
         session._size = len(complete)
         return session
 

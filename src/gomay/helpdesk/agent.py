@@ -107,7 +107,16 @@ class Cancellation(Plugin):
         waiting = pending_approvals(run.session)
         if not waiting:
             return None
-        if not wants_cancel(text) and not requested_writes(text):
+        # Only an unambiguous cancellation can withdraw an explicitly named proposal.
+        targets = find_order_ids(text)
+        named_ids = set(re.findall(r"\bR[0-9]+\b", text.upper()))
+        cancel = wants_cancel(text)
+        mismatch = any(
+            (targets and targets != [p.request.arguments.get("order_id")])
+            or (named_ids and named_ids != {p.request.request_id})
+            for p in waiting
+        )
+        if len(targets) > 1 or (cancel and mismatch) or (not cancel and not requested_writes(text)):
             run.context["waiting_approval"] = [
                 f"{p.request.request_id} · {p.request.summary}" for p in waiting
             ]
@@ -567,7 +576,9 @@ def _known_facts(host: Host) -> str:
 
 
 def safe_message(text: str) -> str:
-    if re.search(r"\b(mật khẩu|password|api[ _-]?key|khóa api)\b", text, re.I):
+    if re.search(
+        r"\b(mat khau|password|api ?key|khoa api|ma otp|access token)\b", normalise(redact(text))
+    ):
         return "[yêu cầu thông tin đăng nhập]"
     return redact(text)
 

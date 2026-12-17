@@ -18,11 +18,25 @@ def classify_sample(text: str) -> Triage:
     orders, skus = find_order_ids(text), find_skus(text)
     actions = requested_writes(text)
     when = "always"
+    if len(orders) > 1 and actions:
+        return Triage(
+            intent="return_request",
+            order_id=None,
+            sku=None,
+            phone=None,
+            steps=[Step(when="always", op="clarify")],
+        )
+
     if actions:
         op, when = next(iter(actions.items()))
         intent = "ticket" if op == "ticket" else "return_request"
     elif re.search(r"\b(ton kho|con hang|con bao nhieu)\b", words):
         intent, op = "stock", "read_stock"
+    elif orders and re.search(
+        r"\b(trang thai|tinh trang|toi dau|dang giao|den dau|da giao)\b", words
+    ):
+        intent, op = "order_status", "read_order"
+
     elif re.search(r"\b(doi|hoan|bao hanh|chinh sach|tuong thich|van chuyen)\b", words):
         intent, op = "policy", "explain_refund" if "hoan" in words else "explain_policy"
     elif re.search(r"\b(loi|go lap|ket phim|hong|ho tro)\b", words):
@@ -83,6 +97,24 @@ class OfflineModel:
         sku = order["sku"] if order else ctx.get("sku")
         if ctx.get("cancelled_requests") and not requested_writes(text):
             return say("Đã hủy yêu cầu đang chờ duyệt.")
+        if op == "clarify" and len(find_order_ids(text)) > 1:
+            return say("Bạn muốn xử lý đơn nào trước?")
+
+        if (
+            op == "clarify"
+            and ctx["intent"] == "other"
+            and not ctx.get("customer_preferences")
+            and not ctx.get("memory_changed")
+        ):
+            words = normalise(text)
+            if re.search(r"\b(cam on|cam on nhe|thanks|thank you)\b", words):
+                return say("Rất vui được hỗ trợ bạn!")
+            if words in {"hi", "hello", "chao", "xin chao", "chao shop", "shop oi"}:
+                return say("Chào bạn! Bạn cần mình hỗ trợ gì hôm nay?")
+            return say(
+                "Mình hỗ trợ đơn hàng, chính sách và lỗi bàn phím của Gõ Mây. Bạn đang gặp vấn đề gì?"
+            )
+
         if order_id and not order:
             return call(("get_order_status", {"order_id": order_id}))
         if op in {"read_order", "exchange", "refund", "ticket"} and not order:

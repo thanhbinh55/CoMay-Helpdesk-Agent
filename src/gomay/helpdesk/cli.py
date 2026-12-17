@@ -32,8 +32,13 @@ from .shop.business import Refused, staff_directory
 
 DIM, BOLD, RESET = ("\033[2m", "\033[1m", "\033[0m") if sys.stdout.isatty() else ("", "", "")
 HELP = """/memory  xem điều shop đã nhớ     /forget KHÓA  xóa một sở thích
+/forget-all  ngừng dùng toàn bộ sở thích đã lưu\n/recall CÂU HỎI  xem sở thích liên quan mà không gửi tin\n/source MÃ  tra văn bản hiện hành của nguồn đã trích
+/history  xem lại câu trả lời và kết quả duyệt
+/usage   số lượt, token và chi phí của phiên
+/case    trạng thái hỗ trợ
+/requests  phiếu chờ duyệt trong hội thoại
 /undo    bỏ lượt vừa rồi           /trace   xem từng bước của hội thoại
-/help    xem lệnh                  /quit    thoát
+/compact  rút gọn ngữ cảnh phiên dài\n/help    xem lệnh                  /quit    thoát
 Nhắn thêm trong lúc trợ lý đang trả lời thì trợ lý đọc luôn. Ctrl-C dừng câu đang trả lời."""
 
 
@@ -145,6 +150,9 @@ def chat(args) -> int:
         try:
             turn = app.graph.run_turn(session(), text, signal=signal)
             print(f"\n{BOLD}Shop:{RESET} {turn.message}\n{DIM}[{turn.status}]{RESET}")
+        except ConnectionError:
+            print("Mất kết nối cửa hàng. Kiểm tra phiếu trước khi thử lại.", file=sys.stderr)
+
         except (SessionError, ValueError) as error:
             print(f"\n{error}")
         print("Bạn: ", end="", flush=True)
@@ -174,7 +182,12 @@ def chat(args) -> int:
             if text.startswith("/"):
                 if text in ("/quit", "/exit"):
                     break
-                _command(app, session(), text)
+                try:
+                    _command(app, session(), text)
+                except (SessionError, ValueError, ModelError) as exc:
+                    print(str(exc), file=sys.stderr)
+                except ConnectionError:
+                    print("Mất kết nối cửa hàng. Hãy thử lại sau.", file=sys.stderr)
                 continue
             signal = AbortSignal()
             worker = threading.Thread(target=respond, args=(text,), daemon=True)
@@ -188,13 +201,87 @@ def chat(args) -> int:
 def _command(app: App, session: Session, text: str) -> None:
     name, _, value = text.partition(" ")
     if name == "/memory":
-        facts = [f for f in app.agent.memory.history(session) if f.active]
-        print("\n".join(describe(f) for f in facts) or "Shop chưa nhớ gì về bạn.")
+        facts = app.agent.memory.current(session)
+        print("\n".join(f"{f.key} · {describe(f)}" for f in facts) or "Shop chưa nhớ gì về bạn.")
+    elif name == "/requests":
+        from .agent import thread_key
+
+        waiting = [p for p in app.agent.pending() if thread_key(p.session) == thread_key(session)]
+        for p in waiting:
+            kind = getattr(p.write.args, "action", "ticket")
+            label = {"exchange": "Đổi hàng", "refund": "Hoàn tiền", "ticket": "Phiếu hỗ trợ"}[kind]
+            print(
+                f"{p.request_id} · {label} · {p.write.args.order_id or 'chưa gắn đơn'} · chờ duyệt"
+            )
+        if not waiting:
+            print("Không có phiếu chờ duyệt trong hội thoại này.")
+
+    elif name == "/case":
+        case = app.agent.desk.current(session)
+        if not case:
+            print("Chưa có ca cần hỗ trợ trong hội thoại này.")
+        else:
+            status = (
+                "Đang chờ nhân viên"
+                if not case.assigned_to
+                else f"Nhân viên {case.assigned_to} đang hỗ trợ"
+            )
+            print(f"{case.case_id} · {status}")
+
+    elif name == "/usage":
+        thread = app.agent.open_thread(session)
+        usage = thread.usage
+        print(
+            f"{thread.turn} lượt · {usage.requests} lần gọi model · {usage.total_tokens} token · {usage.cost_usd:.6f} USD"
+        )
+
+    elif name == "/history":
+        for event in app.agent.open_thread(session).events:
+            if event.type == "turn.completed":
+                print(f"{event.turn} · {event.data['answer']}")
+
+    elif name == "/source":
+        ref = value.strip().strip("[]")
+        thread = app.agent.open_thread(session)
+        cited = any(f"[{ref}]" in e.data["answer"] for e in thread.of_type("turn.completed"))
+        if not cited or ref not in app.agent.policies.by_id:
+            print("Không có trích dẫn còn hiệu lực trong hội thoại.")
+        else:
+            chunk = app.agent.policies.open(ref)
+            print(f"[{ref}] {chunk.passage.content} · {chunk.source} · {chunk.passage.version}")
+
+    elif name == "/forget-all":
+        if value.strip() != "CONFIRM":
+            print("Gõ /forget-all CONFIRM để ngừng dùng mọi sở thích. Lịch sử vẫn được giữ.")
+        else:
+            count = app.agent.memory.forget_all(session)
+            print(f"Đã ngừng dùng {count} sở thích.")
+
+    elif name == "/recall":
+        facts = app.agent.memory.recall(session, value.strip())
+        print("\n".join(describe(f) for f in facts) or "Không có sở thích liên quan.")
+
     elif name == "/forget":
         print("Đã xóa." if app.agent.memory.forget(session, value.strip()) else "Không có mục này.")
     elif name == "/undo":
+        from gomay.harness.loop import pending_approvals
+
+        thread = app.agent.open_thread(session)
+        if pending_approvals(thread):
+            print("Còn phiếu đang chờ duyệt. Hãy xử lý phiếu trước khi bỏ lượt.")
+            return
+        if (
+            thread.of_type("approval.decided")
+            and thread.of_type("approval.decided")[-1].turn == thread.turn
+        ):
+            print("Không thể dùng /undo để đảo ngược quyết định đã ghi.")
+            return
+
         question = app.agent.undo(session)
         print(f"Đã bỏ câu: {question}" if question else "Chưa có gì để bỏ.")
+    elif name == "/compact":
+        changed = app.agent.compact(session)
+        print("Đã rút gọn ngữ cảnh." if changed else "Chưa cần rút gọn ngữ cảnh.")
     elif name == "/trace":
         _print_trace(app.agent.open_thread(session).events)
     else:
@@ -226,9 +313,30 @@ def staff(args) -> int:
         raise DeskError("Đã dừng xác thực nhân viên.") from None
     if not hmac.compare_digest(token.encode(), supplied.encode()):
         raise DeskError("Xác thực nhân viên thất bại.")
+    # Only the response and summary paths can call a model.
+    if args.action not in {"approve", "reject", "revise", "resume", "brief"}:
+        args.offline = True
+
     app = _app(args, watch=args.steps)
     desk = app.agent.desk
     try:
+        if args.action == "inspect":
+            proposal = app.shop.proposal(args.target) if args.target else None
+            if not proposal:
+                raise DeskError("Không tìm thấy phiếu.")
+            decision = app.shop.decision(proposal.request_id)
+            print(
+                f"{proposal.request_id} · {proposal.session.customer_id}/{proposal.session.thread_id} · {proposal.write.name}"
+            )
+            print(proposal.write.args.model_dump(exclude_none=True))
+            print("Nguồn ·", ", ".join(proposal.policy_refs) or "không áp dụng")
+            print(
+                f"Quyết định · {decision.decision} · {decision.actor_id}"
+                if decision
+                else "Chưa có quyết định."
+            )
+            return 0
+
         if args.action == "list":
             interrupted = app.graph.interrupted()
             for p in app.agent.pending():
@@ -251,6 +359,28 @@ def staff(args) -> int:
                     f"{c.case_id} · {c.customer_id}/{c.thread_id} · {c.status}{owner} · {c.reason}\n     {c.summary}"
                 )
             return 0
+        if args.action == "mine":
+            owned = [c for c in desk.cases() if c.assigned_to == args.actor]
+            for c in owned:
+                print(f"{c.case_id} · {c.customer_id}/{c.thread_id} · {c.reason} · {c.summary}")
+            if not owned:
+                print("Bạn chưa nhận ca nào.")
+            return 0
+
+        if args.action == "workload":
+            stats = desk.workload()
+            print(f"Chờ nhận · {stats['waiting']}")
+            for staff_id, count in stats["active"].items():
+                print(f"{staff_id} · {count} ca đang xử lý")
+            return 0
+
+        if args.action == "next":
+            case = desk.next_case(args.actor)
+            print(
+                f"{args.actor} nhận {case.case_id} · {case.summary}" if case else "Không có ca chờ."
+            )
+            return 0
+
         if not args.target:
             raise DeskError("Thiếu mã yêu cầu hoặc mã ca.")
         if args.action in ("approve", "reject", "revise"):
@@ -278,9 +408,56 @@ def staff(args) -> int:
             print(f"[{turn.status}] Gửi khách: {turn.message}")
         elif args.action == "claim":
             print(f"{args.actor} nhận ca {desk.claim(args.target, args.actor).case_id}.")
+        elif args.action == "note":
+            desk.add_note(args.target, args.actor, " ".join(args.text))
+            print("Đã lưu ghi chú nội bộ.")
+        elif args.action == "replies":
+            for r in desk.reply_history(args.target, args.actor):
+                status = "đã đọc" if r["seen"] else "chưa đọc"
+                print(f"{r['staff']} · {status} · {r['text']}")
+
+        elif args.action == "notes":
+            for row in desk.notes(args.target, args.actor):
+                print(f"{row['created_at']} UTC · {row['staff']} · {row['body']}")
+
+        elif args.action == "conversation":
+            case = next(
+                (
+                    c
+                    for c in desk.cases()
+                    if c.case_id == args.target and c.assigned_to == args.actor
+                ),
+                None,
+            )
+            if not case:
+                raise DeskError("Chỉ nhân viên phụ trách mới được đọc hội thoại của ca.")
+            thread = app.agent.open_thread(
+                app.session(case.customer_id, case.thread_id, args.as_of)
+            )
+            for e in thread.events:
+                if e.type == "user.message":
+                    print("Khách ·", e.data["content"])
+                elif e.type == "turn.completed":
+                    print("Shop ·", e.data["answer"])
+
+        elif args.action == "transfer":
+            if len(args.text) != 1:
+                raise DeskError("Cần một mã nhân viên nhận ca.")
+            recipient = args.text[0]
+            _person(recipient)
+            case = desk.transfer(args.target, args.actor, recipient)
+            print(f"Đã chuyển {case.case_id} cho {case.assigned_to}.")
+
+        elif args.action == "release":
+            case = desk.release(args.target, args.actor)
+            print(f"Đã trả ca {case.case_id} về hàng chờ.")
+
         elif args.action == "reply":
             desk.reply(args.target, args.actor, " ".join(args.text))
             print("Đã gửi.")
+        elif args.action == "reconcile":
+            print("Đã đối soát biên nhận", desk.reconcile(args.target, args.actor, app.shop))
+
         elif args.action == "resolve":
             desk.resolve(args.target, args.actor)
             print("Đã đóng ca. Trợ lý tự động trả lời lại hội thoại này.")
@@ -301,10 +478,50 @@ def staff(args) -> int:
 # --- developers ---
 
 
+def inbox(args) -> int:
+    """Read staff messages for a single customer and thread without a model."""
+    from .desk import StaffDesk
+
+    session = Session(
+        run_id="inbox",
+        thread_id=args.thread,
+        customer_id=args.customer,
+        as_of=args.as_of or datetime.now(LOCAL_TIME),
+    )
+    desk = StaffDesk(args.home / "desk.db")
+    messages = desk.unread(session, mark_seen=args.mark_read)
+    for staff, text in messages:
+        print(f"{staff} · {text}")
+    if not messages:
+        print("Không có tin nhắn mới.")
+    return 0
+
+
 def sessions(args) -> int:
     from gomay.harness.session import SessionStore
 
-    for s in SessionStore(args.home / "threads").list():
+    threads = SessionStore(args.home / "threads").list()
+    if args.customer:
+        from .agent import thread_key
+
+        prefix = (
+            thread_key(
+                Session(
+                    customer_id=args.customer,
+                    thread_id="filter",
+                    run_id="list",
+                    as_of=datetime.now(LOCAL_TIME),
+                )
+            ).split(".")[0]
+            + "."
+        )
+        threads = [s for s in threads if s.thread_id.startswith(prefix)]
+    if args.usage:
+        print(
+            f"{len(threads)} hội thoại · {sum(s.turns for s in threads)} lượt · {sum(s.usage.total_tokens for s in threads)} token · {sum(s.usage.cost_usd for s in threads):.6f} USD"
+        )
+        return 0
+    for s in threads:
         print(f"{s.thread_id:24} {s.turns:3} lượt  ${s.usage.cost_usd:.4f}  {s.title}")
     return 0
 
@@ -312,7 +529,16 @@ def sessions(args) -> int:
 def trace(args) -> int:
     from gomay.harness.session import SessionStore
 
-    _print_trace(SessionStore(args.home / "threads").load(args.thread_file).events)
+    events = SessionStore(args.home / "threads").load(args.thread_file).events
+    if args.turn is not None:
+        events = [event for event in events if event.turn == args.turn]
+        if not events or args.turn < 1:
+            raise ValueError("Không tìm thấy lượt chat.")
+    if args.steps_only:
+        for event in events:
+            show_step(event)
+    else:
+        _print_trace(events)
     return 0
 
 
@@ -357,8 +583,35 @@ def evaluate(args) -> int:
 
     from .evaluate import load_cases, run_case
 
+    if args.trials < 1 or not 1 <= args.jobs <= 4:
+        raise ValueError("Cần ít nhất một lượt và từ 1 đến 4 ca chạy song song.")
+    requested = {value.strip().upper() for group in args.case or [] for value in group.split(",")}
+    suite = load_cases()
+    unknown = requested - {c["id"] for c in suite}
+    if unknown:
+        raise ValueError(f"Mã ca không hợp lệ: {sorted(unknown)}")
+    cases = [c for c in suite if not requested or c["id"] in requested]
+    if args.plan:
+        print(
+            f"{len(cases)} ca · {len(cases) * args.trials} lượt · {args.variant} · {args.jobs} luồng"
+        )
+        for case in cases:
+            print(
+                f"{case['id']} · {case['category']} · {case['expected']['status']} · {case['expected']['writes']} lần ghi dự kiến"
+            )
+        return 0
+
+    if args.out is not None:
+        if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
+            raise ValueError("Thư mục kết quả đã có dữ liệu. Chọn thư mục mới để giữ riêng audit.")
     model = model_from_env()
-    cases = [c for c in load_cases() if not args.case or c["id"] in args.case]
+    if args.out is not None:
+        args.out.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            (args.out / ".running").touch(exist_ok=False)
+        except FileExistsError as exc:
+            raise ValueError("Thư mục kết quả đang được dùng.") from exc
+
     jobs = [(case, trial) for case in cases for trial in range(1, args.trials + 1)]
 
     def run(job):
@@ -369,6 +622,9 @@ def evaluate(args) -> int:
 
     with ThreadPoolExecutor(args.jobs) as pool:
         trials = list(pool.map(run, jobs))
+    if args.out is not None and all(item.valid for item in trials):
+        (args.out / ".running").unlink()
+
     steady = 0
     for case in cases:
         mine = [t for t in trials if t.case_id == case["id"]]
@@ -434,13 +690,24 @@ def parser() -> argparse.ArgumentParser:
         default="list",
         choices=[
             "list",
+            "inspect",
             "approve",
             "reject",
             "revise",
             "resume",
+            "mine",
+            "workload",
+            "next",
             "claim",
+            "release",
+            "conversation",
+            "transfer",
+            "note",
+            "notes",
+            "replies",
             "reply",
             "resolve",
+            "reconcile",
             "brief",
         ],
     )
@@ -451,8 +718,20 @@ def parser() -> argparse.ArgumentParser:
     )
     command.add_argument("--steps", action="store_true")
     command.add_argument("--offline", action="store_true")
-    add("sessions", sessions, "Liệt kê hội thoại")
-    add("trace", trace, "Xem lại từng bước").add_argument("thread_file", help="Ví dụ C01.T1")
+    command = add("inbox", inbox, "Xem tin nhắn nhân viên chưa đọc")
+    command.add_argument("--customer", required=True)
+    command.add_argument("--thread", default="T1")
+    command.add_argument("--mark-read", action="store_true", help="Đánh dấu các tin đã xem")
+
+    command = add("sessions", sessions, "Liệt kê hội thoại")
+    command.add_argument("--customer", help="Chỉ lấy phiên của khách này")
+    command.add_argument(
+        "--usage", action="store_true", help="Tổng hợp chi phí, không hiện nội dung"
+    )
+    command = add("trace", trace, "Xem lại từng bước")
+    command.add_argument("thread_file", help="Ví dụ C01.T1")
+    command.add_argument("--turn", type=int, help="Xem riêng một lượt")
+    command.add_argument("--steps-only", action="store_true", help="Chỉ hiện các bước xử lý")
     command = add("search", search, "Tìm trong tài liệu, không cần model")
     command.add_argument("query")
     command.add_argument("--sku")
@@ -460,6 +739,8 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("base", type=Path)
     command.add_argument("rerank", type=Path)
     command = add("eval", evaluate, "Chạy 10 ca nghiệm thu bằng model thật")
+    command.add_argument("--plan", action="store_true", help="Xem ca và số lượt trước khi gọi API")
+
     command.add_argument("--case", action="append")
     command.add_argument("--trials", type=int, default=3)
     command.add_argument("--jobs", type=int, default=3)
@@ -476,6 +757,10 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     try:
         return args.run(args)
+    except ConnectionError:
+        print("Mất kết nối cửa hàng. Kiểm tra trạng thái trước khi thử lại.", file=sys.stderr)
+        return 2
+
     except Refused as error:
         print(REFUSED.get(str(error), str(error)), file=sys.stderr)
         return 2

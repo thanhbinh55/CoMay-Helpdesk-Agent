@@ -6,6 +6,7 @@ from gomay.contracts.agent import Session, Triage
 from gomay.contracts.knowledge import Fact
 from gomay.harness.privacy import redact
 from gomay.helpdesk.offline import classify_sample
+from gomay.helpdesk.policy import requested_writes
 from gomay.helpdesk.prompts import TRIAGE
 from gomay.helpdesk.triage import ground, take_phone
 from gomay.models.config import model_from_env
@@ -20,6 +21,23 @@ class InvalidPlan(ValueError):
 
 def model_call(purpose: str, payload: dict) -> dict:
     return ModelCall(model_from_env())(purpose, payload)
+
+
+def fact_context(session: Session, facts: list[Fact]) -> list[dict]:
+    return [
+        {"key": f.key, "value": redact(f.value)[:200], "date": f.date.isoformat()}
+        for f in facts
+        if f.active
+        and f.customer_id == session.customer_id
+        and f.date <= session.as_of.date()
+        and f.key in {"switch_pref", "layout_pref", "keyboard_model", "connection_pref"}
+    ]
+
+
+def requested_action(message: str) -> str | None:
+    """Expose a single unambiguous request to v1 clients. Approval is still required."""
+    writes = requested_writes(message)
+    return next(iter(writes)) if len(writes) == 1 else None
 
 
 def plan(
@@ -45,14 +63,7 @@ def plan(
             "output": Triage.model_json_schema(),
             "message": text,
             "history": dialog,
-            "facts": [
-                {"key": f.key, "value": redact(f.value), "date": f.date.isoformat()}
-                for f in facts
-                if f.active
-                and f.customer_id == session.customer_id
-                and f.date <= session.as_of.date()
-                and f.key in {"switch_pref", "layout_pref", "keyboard_model", "connection_pref"}
-            ],
+            "facts": fact_context(session, facts),
         }
         for _ in range(3):
             try:

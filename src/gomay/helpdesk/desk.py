@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gomay.contracts.agent import Session
+from gomay.harness.privacy import redact, scrub
+from gomay.quality.sanitize import sanitize_details
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,10 @@ class StaffDesk:
                     seen INTEGER NOT NULL DEFAULT 0)"""
             )
 
+            db.execute("""CREATE TABLE IF NOT EXISTS notes(
+                id INTEGER PRIMARY KEY, case_id INTEGER REFERENCES cases(id),staff TEXT,body TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
         source = (
@@ -76,6 +82,9 @@ class StaffDesk:
 
     def open(self, session: Session, reason: str, summary: str, **details) -> Case:
         """One open case per thread. A second problem is added to the first."""
+        reason, summary = redact(reason), redact(summary)
+        details = sanitize_details(scrub(details))
+
         with self._write() as db:
             row = self._open_row(db, session)
             if row is None:
@@ -100,6 +109,11 @@ class StaffDesk:
                 saved = json.loads(row["details"])
                 if details.get("request_id"):
                     saved["request_id"] = details["request_id"]
+                if details.get("failures"):
+                    failures = saved.setdefault("failures", [])
+                    for issue in details["failures"]:
+                        if issue not in failures:
+                            failures.append(issue)
                 db.execute(
                     "UPDATE cases SET summary=?, details=? WHERE id=?",
                     (joined, json.dumps(saved, ensure_ascii=False), row["id"]),
@@ -126,6 +140,28 @@ class StaffDesk:
             where = "" if include_resolved else "WHERE status != 'RESOLVED'"
             return [_case(r) for r in db.execute(f"SELECT * FROM cases {where} ORDER BY id")]
 
+    def workload(self) -> dict:
+        with self._write() as db:
+            rows = db.execute("""SELECT status,assigned_to,COUNT(*) AS n FROM cases
+                WHERE status!='RESOLVED' GROUP BY status,assigned_to ORDER BY assigned_to""").fetchall()
+            return {
+                "waiting": sum(r["n"] for r in rows if r["status"] == "HUMAN_PENDING"),
+                "active": {r["assigned_to"]: r["n"] for r in rows if r["status"] == "HUMAN_ACTIVE"},
+            }
+
+    def next_case(self, staff: str) -> Case | None:
+        """Claim the oldest urgent case under the same writer lock."""
+        with self._write() as db:
+            row = db.execute("""SELECT id FROM cases WHERE status='HUMAN_PENDING'
+                ORDER BY (json_extract(details,'$.request_id') IS NULL), id LIMIT 1""").fetchone()
+            if row is None:
+                return None
+            db.execute(
+                "UPDATE cases SET status='HUMAN_ACTIVE',assigned_to=? WHERE id=?",
+                (_name(staff), row["id"]),
+            )
+            return self._get(db, f"H{row['id']}")
+
     def claim(self, case_id: str, staff: str) -> Case:
         """First person wins, so a customer never gets two voices."""
         with self._write() as db:
@@ -137,23 +173,135 @@ class StaffDesk:
                 raise DeskError(f"Ca {case_id} không còn chờ người nhận.")
             return self._get(db, case_id)
 
+    def reply_history(self, case_id: str, staff: str) -> list[dict]:
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT staff,text,seen FROM replies WHERE case_id=? ORDER BY id",
+                    (_number(case_id),),
+                )
+            ]
+
+    def add_note(self, case_id: str, staff: str, body: str) -> None:
+        body = redact(body.strip())
+        if not body or len(body) > 2000 or any(ord(c) < 32 and c not in "\t\n" for c in body):
+            raise DeskError("Ghi chú cần từ 1 đến 2.000 ký tự hợp lệ.")
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            db.execute(
+                "INSERT INTO notes(case_id,staff,body) VALUES (?,?,?)",
+                (_number(case_id), staff, body),
+            )
+
+    def notes(self, case_id: str, staff: str) -> list[dict]:
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            return [
+                dict(r)
+                for r in db.execute(
+                    "SELECT staff,body,created_at FROM notes WHERE case_id=? ORDER BY id",
+                    (_number(case_id),),
+                )
+            ]
+
+    def transfer(self, case_id: str, staff: str, recipient: str) -> Case:
+        """Change ownership in one transaction, without reopening the case."""
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            if _name(recipient) == staff:
+                raise DeskError("Chọn nhân viên khác để bàn giao.")
+            db.execute(
+                "UPDATE cases SET assigned_to=? WHERE id=?", (_name(recipient), _number(case_id))
+            )
+            return self._get(db, case_id)
+
+    def release(self, case_id: str, staff: str) -> Case:
+        """Return an active case to the shared queue without losing messages."""
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            db.execute(
+                "UPDATE cases SET status='HUMAN_PENDING',assigned_to=NULL WHERE id=?",
+                (_number(case_id),),
+            )
+            return self._get(db, case_id)
+
     def reply(self, case_id: str, staff: str, text: str) -> None:
         with self._write() as db:
             self._owned(db, case_id, staff)
             if not text.strip():
                 raise DeskError("Nội dung trả lời bị trống.")
+            if (
+                len(text) > 4000
+                or redact(text) != text
+                or any(ord(c) < 32 and c not in "\n\t" for c in text)
+            ):
+                raise DeskError(
+                    "Hãy loại dữ liệu riêng, ký tự điều khiển hoặc rút gọn câu trả lời."
+                )
+
             db.execute(
                 "INSERT INTO replies (case_id, staff, text) VALUES (?, ?, ?)",
                 (_number(case_id), staff, text.strip()),
             )
 
+    def reconcile(self, case_id: str, staff: str, shop) -> str:
+        """Only confirm a matching ledger entry. This operation never resubmits a write."""
+        from gomay.contracts.shop import OperationArgs, OperationCall, OperationResult
+
+        from .shop.business import check_actor, staff_directory
+        from .tools import _matches
+
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            case = self._get(db, case_id)
+        if staff_directory().get(staff, {}).get("role") != "manager":
+            raise DeskError("Chỉ quản lý đối soát giao dịch.")
+        rid = case.details.get("request_id")
+        proposal = shop.proposal(rid) if rid else None
+        approval = shop.decision(rid) if proposal else None
+        if (
+            not approval
+            or approval.decision != "approve"
+            or (proposal.session.customer_id, proposal.session.thread_id)
+            != (case.customer_id, case.thread_id)
+        ):
+            raise DeskError("Thiếu đề xuất và quyết định hợp lệ của phiên.")
+        check_actor(proposal.session, proposal, approval)
+        session = proposal.session.model_copy(update={"as_of": approval.at})
+        result = shop.dispatch(
+            session,
+            OperationCall(call_id=f"reconcile-{case_id}-{rid}", args=OperationArgs(request_id=rid)),
+        )
+        if (
+            not isinstance(result, OperationResult)
+            or len(result.data) != 1
+            or not _matches(result.data[0], proposal)
+        ):
+            raise DeskError("Chưa xác minh được biên nhận. Vẫn khóa thao tác ghi.")
+        record = result.data[0].record_id
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            details = self._get(db, case_id).details
+            if details.pop("request_id", None) != rid:
+                raise DeskError("Trạng thái phiếu đã thay đổi.")
+            details["reconciled"] = {"request_id": rid, "record_id": record, "actor": staff}
+            db.execute(
+                "UPDATE cases SET details=? WHERE id=?", (json.dumps(details), _number(case_id))
+            )
+        return record
+
     def resolve(self, case_id: str, staff: str) -> Case:
         with self._write() as db:
             self._owned(db, case_id, staff)
+            if self._get(db, case_id).details.get("request_id"):
+                raise DeskError("Cần đối soát giao dịch trước khi đóng ca.")
+
             db.execute("UPDATE cases SET status='RESOLVED' WHERE id=?", (_number(case_id),))
             return self._get(db, case_id)
 
-    def unread(self, session: Session) -> list[tuple[str, str]]:
+    def unread(self, session: Session, *, mark_seen: bool = True) -> list[tuple[str, str]]:
         """Staff messages the customer has not seen yet, marked as seen."""
         with self._write() as db:
             rows = db.execute(
@@ -161,7 +309,8 @@ class StaffDesk:
                    WHERE c.customer_id=? AND c.thread_id=? AND r.seen=0 ORDER BY r.id""",
                 (session.customer_id, session.thread_id),
             ).fetchall()
-            db.executemany("UPDATE replies SET seen=1 WHERE id=?", [(r["id"],) for r in rows])
+            if mark_seen:
+                db.executemany("UPDATE replies SET seen=1 WHERE id=?", [(r["id"],) for r in rows])
             return [(r["staff"], r["text"]) for r in rows]
 
     @staticmethod
@@ -192,7 +341,13 @@ def _name(staff: str) -> str:
 
 def _number(case_id: str) -> int:
     digits = case_id.removeprefix("H")
-    if not digits.isdigit():
+    if (
+        not digits.isascii()
+        or not digits.isdecimal()
+        or digits.startswith("0")
+        or len(digits) > 19
+        or int(digits) > 2**63 - 1
+    ):
         raise DeskError(f"Mã ca không hợp lệ: {case_id}.")
     return int(digits)
 
