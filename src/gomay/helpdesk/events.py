@@ -52,7 +52,10 @@ class EventSink:
     def _path(self, run_id: str) -> Path:
         if not run_id or run_id.startswith(".") or any(c in run_id for c in "/\\:"):
             raise ValueError(f"Mã lượt chạy không hợp lệ: {run_id!r}.")
-        return self.directory / run_id
+        folder = self.directory / run_id
+        if folder.is_symlink() or (folder / ".lock").is_symlink():
+            raise ValueError("Đường dẫn nhật ký không hợp lệ.")
+        return folder
 
     def _last(self, run_id: str) -> int:
         """Keep numbering after a restart (E07)."""
@@ -60,6 +63,9 @@ class EventSink:
             return 0
         last = 0
         for path in self._path(run_id).glob("*.jsonl"):
+            if path.is_symlink():
+                raise ValueError("Từ chối ghi qua liên kết nhật ký.")
+
             raw = path.read_bytes()
             complete = raw[: raw.rfind(b"\n") + 1]
             if len(complete) != len(raw):
