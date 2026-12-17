@@ -140,6 +140,15 @@ class StaffDesk:
             where = "" if include_resolved else "WHERE status != 'RESOLVED'"
             return [_case(r) for r in db.execute(f"SELECT * FROM cases {where} ORDER BY id")]
 
+    def workload(self) -> dict:
+        with self._write() as db:
+            rows = db.execute("""SELECT status,assigned_to,COUNT(*) AS n FROM cases
+                WHERE status!='RESOLVED' GROUP BY status,assigned_to ORDER BY assigned_to""").fetchall()
+            return {
+                "waiting": sum(r["n"] for r in rows if r["status"] == "HUMAN_PENDING"),
+                "active": {r["assigned_to"]: r["n"] for r in rows if r["status"] == "HUMAN_ACTIVE"},
+            }
+
     def next_case(self, staff: str) -> Case | None:
         """Claim the oldest urgent case under the same writer lock."""
         with self._write() as db:

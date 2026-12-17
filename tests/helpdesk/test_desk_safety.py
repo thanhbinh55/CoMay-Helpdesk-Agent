@@ -94,3 +94,12 @@ def test_next_prioritizes_unknown_operations_and_skips_active(desk, session):
     assert desk.next_case("M01").case_id == "H2"
     assert desk.next_case("S01").case_id == "H1"
     assert desk.next_case("S02") is None
+
+
+def test_workload_excludes_resolved_cases_and_customer_data(desk, session):
+    desk.open(session, "x", "private")
+    desk.claim("H1", "S01")
+    desk.open(session.model_copy(update={"thread_id": "T99"}), "x", "private")
+    assert desk.workload() == {"waiting": 1, "active": {"S01": 1}}
+    desk.resolve("H1", "S01")
+    assert desk.workload() == {"waiting": 1, "active": {}}
