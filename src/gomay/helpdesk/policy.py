@@ -57,24 +57,28 @@ class Authority(Plugin):
 
 
 _ACTIONS = {
-    "refund": r"\b(?:hoan(?: tien)?|tra lai tien|lay lai tien|refund)\b",
+    "refund": r"\b(?:hoan(?: tien)?|tra (?:lai )?tien|lay (?:lai )?tien|refund)\b",
     "exchange": r"\bdoi\b(?! (?:y|cap|day|cong|switch|dia chi))",
-    "ticket": r"\b(?:(?:tao|lap|mo|gui) (?:giup \w+ )?(?:phieu|ticket)|bao nhan vien)\b",
+    "ticket": r"\b(?:(?:tao|lap|mo|gui) (?:\w+ ){0,3}(?:phieu|ticket)|bao nhan vien)\b",
 }
 _INQUIRY = re.compile(
     r"\b(?:hoi|chinh sach|co duoc|duoc khong|the nao|bao lau|bao nhieu|may ngay|chua|khong muon|khong can|"
     r"khong (?:doi|hoan|tao|lap|mo)|da (?:doi|hoan|tao|lap)|huy|dung (?=hoan|doi|lap|tao|mo))\b|"
-    r"\b(?:khong|roi|hay sao)(?: (?:a|vay|shop|ban|nhi))*$"
+    r"\b(?:khong|ko|hong|hok|roi|hay sao)(?: (?:a|vay|shop|ban|nhi))*$"
 )
 
 
 _STOCK_WHEN = re.compile(r"\b(con|het)(?: (?:[a-z]{2}\d{2}|hang|ton|kho)){0,3} thi\b")
 
 
+_LOOKUP = re.compile(r"\b(?:tra|xem|kiem tra|theo doi|toi dau|den dau)\b")
+_PARTS = re.compile(r"[,.;!?\n]")
+
+
 def requested_writes(text: str) -> dict[str, str]:
     """Independent evidence of intent, including conditions the planner can drop."""
     requested = {}
-    for part in re.split(r"[,.;!?\n]", text):
+    for part in _PARTS.split(text):
         clause = normalise(part)
         if not clause or _INQUIRY.search(clause):
             continue
@@ -87,6 +91,18 @@ def requested_writes(text: str) -> dict[str, str]:
                     else "always"
                 )
     return requested
+
+
+def _unfamiliar_request(text: str, op: str) -> str | None:
+    """ "Lấy con mới cho tui đi" asks for an exchange without any word on the list.
+
+    The planner may then speak for the customer, unless the message reads as a question, a refusal, a
+    lookup or a bare order id. Staff still decide, so a wrong guess costs one rejected request.
+    """
+    folded = normalise(ORDER_ID.sub(" ", text))
+    named = any(re.search(_ACTIONS[op], normalise(part)) for part in _PARTS.split(text))
+    other = _INQUIRY.search(folded) or _LOOKUP.search(folded) or len(folded.split()) < 3
+    return None if named or other else "always"
 
 
 def _request(run: RunState) -> str:
@@ -141,7 +157,7 @@ class WriteIntent(Plugin):
         triage = host.triage
         op = args.get("action", "ticket")
         asked = [s for s in triage.steps if s.op == op] if triage else []
-        condition = requested_writes(message).get(op)
+        condition = requested_writes(message).get(op) or _unfamiliar_request(message, op)
         if not asked or not condition:
             return "not_requested", "Khách không nhờ việc này. Chỉ trả lời điều khách hỏi."
         order_id = args.get("order_id")

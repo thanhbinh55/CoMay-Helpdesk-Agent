@@ -69,6 +69,15 @@ _POLICY = frozenset({"warranty", "refund", "exchange", "duration", "damage", "de
 _ELIGIBLE = re.compile(r"\b(?:du dieu kien|van (?:doi|hoan) duoc)\b")
 
 
+_STATUS_WORDS = {
+    "processing": "đang xử lý, chưa gửi hàng, chưa giao thành công",
+    "in_transit": "đang vận chuyển, đang giao hàng, chưa giao thành công, chưa nhận được hàng",
+    "delivered": "đã giao hàng thành công",
+    "exchanged": "đã đổi hàng xong",
+    "refunded": "đã hoàn tiền xong",
+}
+
+
 def describe_facts(host: Host, orders, stocks, receipts) -> str:
     """Verified tool data in the words an answer would use."""
     words = [f"Hôm nay {host.today:%d/%m/%Y}"]
@@ -76,6 +85,7 @@ def describe_facts(host: Host, orders, stocks, receipts) -> str:
         check = return_check(order, host.session.as_of)
         paid = f"{order.paid_vnd} {order.paid_vnd:,}".replace(",", ".")
         words.append(f"Đơn {order.order_id} mã {order.sku}, đã trả {paid} đ")
+        words.append(_STATUS_WORDS[order.status])
         if day := order.delivered_at:
             words.append(f"giao ngày {day.day}/{day.month}/{day.year} {day:%d/%m}")
             end = day + RETURN_RULES.window
@@ -90,6 +100,9 @@ def describe_facts(host: Host, orders, stocks, receipts) -> str:
         words.append("chưa tra được tồn kho, chưa xác định còn hàng hay hết hàng")
     for receipt in receipts:
         words.append(f"yêu cầu {receipt.request_id} giao dịch {receipt.record_id} đã xong")
+        if receipt.amount_vnd:
+            paid = f"{receipt.amount_vnd} {receipt.amount_vnd:,}".replace(",", ".")
+            words.append(f"đơn {receipt.order_id} đã được hoàn tiền đúng {paid} đ")
     return ". ".join(words)
 
 
@@ -134,7 +147,7 @@ def check_answer(host: Host, text: str, question: str, context: str = "") -> lis
 
     orders = [r.data for r in host.evidence if isinstance(r, OrderResult)]
     stocks = [r.data for r in host.evidence if isinstance(r, StockResult)]
-    receipts = list(host.receipts)
+    receipts = [*host.settled, *host.receipts]
     for result in host.evidence:
         if isinstance(result, OperationResult):
             receipts.extend(result.data)
@@ -248,7 +261,7 @@ def _check_stock(claim, stocks, fail):
 
 
 def _check_status(host, folded, orders, receipts, fail):
-    if not receipts:
+    if not host.receipts and (orders or not receipts):
         eligible = {return_check(o, host.session.as_of)["eligible"] for o in orders}
         for match in _ELIGIBLE.finditer(folded):
             before = folded[: match.start()]
@@ -339,8 +352,8 @@ class AnswerCheck(Plugin):
         self.rejected = failures
         reasons = "; ".join(f"câu “{f.seen}” sai vì cần {f.expected}" for f in failures)
         return Retry(
-            f"Câu trả lời chưa được gửi: {reasons}. Viết lại toàn bộ câu trả lời cho khách, bỏ hoặc sửa phần sai. "
-            "Không nhắc tới việc sửa này."
+            f"Câu trả lời chưa được gửi: {reasons}. Viết lại ngắn hơn: bỏ hẳn các câu vừa nêu, giữ các câu còn lại. "
+            "Chỉ thay câu bị bỏ khi có thể chép sát lời văn của nguồn. Không nhắc tới việc sửa này."
         )
 
 

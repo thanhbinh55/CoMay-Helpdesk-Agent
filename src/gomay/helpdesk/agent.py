@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from gomay.contracts.agent import Session, Turn
 from gomay.contracts.knowledge import Passage
-from gomay.contracts.shop import Approval, Proposal
+from gomay.contracts.shop import Approval, Proposal, Receipt
 from gomay.harness.abort import AbortSignal
 from gomay.harness.context import ContextManager
 from gomay.harness.guards import Budget, LoopGuard
@@ -365,7 +365,10 @@ class HelpdeskAgent:
         host.pending_ids = {p.request.request_id for p in pending_approvals(thread)}
         host.frozen = self.desk.unsettled_request(session.customer_id)
         for event in thread.of_type("tool.result"):
-            for passage in event.data["payload"].get("passages", []):
+            payload = event.data["payload"]
+            if payload.get("verified"):
+                host.settled.append(Receipt.model_validate(payload["receipt"]))
+            for passage in payload.get("passages", []):
                 found = Passage.model_validate(passage)
                 current = self.policies.by_id.get(found.chunk_id)
                 if current and current.passage == found:  # Drop sources that changed since.

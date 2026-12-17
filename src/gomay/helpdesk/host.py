@@ -56,7 +56,10 @@ class Host:
     phone: str | None = None  # Read by code, never logged and never sent to a model.
     recovering: bool = False
     evidence: list[ToolResult] = field(default_factory=list)
-    receipts: list[Receipt] = field(default_factory=list)
+    receipts: list[Receipt] = field(default_factory=list)  # Verified in this turn.
+    settled: list[Receipt] = field(
+        default_factory=list
+    )  # Verified earlier on this thread. Receipts never change.
     pending_ids: set[str] = field(default_factory=set)
     memory_dates: set[dt.date] = field(default_factory=set)
     write_unknown: str | None = None  # A request of this turn whose outcome nobody could confirm.

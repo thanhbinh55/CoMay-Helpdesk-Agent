@@ -379,3 +379,36 @@ def test_customer_condition_wins_even_if_model_planned_always(tmp_path, session,
     app.shop.reset_fixture("condition", fault)
     app.agent.run_turn(session, "Nếu KB68 hết hàng thì hoàn tiền GM1024 cho mình")
     assert bool(app.agent.pending()) is waiting
+
+
+@pytest.mark.parametrize(
+    "message,triage,reads,write,status",
+    [
+        (
+            "Cái KB75 đơn GM1026 hư rồi, lấy con mới cho tui đi",
+            "exchange",
+            True,
+            exchange(),
+            "WAIT_APPROVAL",
+        ),
+        ("Đơn GM1026 hư rồi, lấy con mới được ko", "exchange", True, exchange(), "DONE"),
+        ("GM1026", "exchange", True, exchange(), "DONE"),
+        ("Xem giúp đơn GM1026", "exchange", True, exchange(), "DONE"),
+        (
+            "Mở giúp mình cái phiếu đơn GM1026 bị kẹt phím",
+            "ticket",
+            False,
+            ticket("GM1026"),
+            "WAIT_APPROVAL",
+        ),
+        ("Đừng mở phiếu cho đơn GM1026 nhé", "ticket", False, ticket("GM1026"), "DONE"),
+    ],
+)
+def test_unlisted_wording_is_a_request_only_when_it_is_not_a_question(
+    tmp_path, session, message, triage, reads, write, status
+):
+    lookups = [lookup("GM1026"), search(), stock("KB75")] if reads else [lookup("GM1026")]
+    intent = "ticket" if triage == "ticket" else "return_request"
+    script = [plan(intent, triage, "GM1026", "KB75"), call(*lookups), call(write), say("Vâng ạ.")]
+    app = app_at(tmp_path, *script, say("Vâng ạ."))
+    assert app.agent.run_turn(session, message).status == status

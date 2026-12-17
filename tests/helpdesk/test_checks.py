@@ -8,7 +8,7 @@ from gomay.helpdesk.host import Host
 from gomay.helpdesk.tools import return_check
 from gomay.models.scripted import call, say
 
-from .scripts import POLICY, REFUND, app_at, lookup, plan, returns, search
+from .scripts import POLICY, REFUND, app_at, approval, lookup, plan, returns, search
 
 
 @pytest.fixture(scope="module")
@@ -235,3 +235,58 @@ def test_answer_cannot_mix_numbers_across_topics_or_products(host, claim):
 )
 def test_valid_amounts_dates_and_corrections(host, claim):
     assert not check_answer(host, claim, "Bảo hành 24 tháng đúng không?")
+
+
+def test_receipt_of_an_earlier_turn_still_proves_the_amount(tmp_path, session):
+    """A receipt never changes, so "how much did I get back" needs no second lookup."""
+    app = app_at(
+        tmp_path,
+        *returns(),
+        say("Đã hoàn 890.000 đ cho đơn GM1024, mã GD24."),
+        say('{"decision":"pass","failures":[]}'),
+        plan("policy", "explain_refund"),
+        say("Bạn được hoàn 890.000 đ cho đơn GM1024, mã giao dịch GD24."),
+        plan("policy", "explain_refund"),
+        say("Bạn được hoàn 900.000 đ."),
+        say("Bạn được hoàn 900.000 đ."),
+    )
+    app.agent.run_turn(session, REFUND)
+    app.agent.resume(session, approval(session))
+    answer = app.agent.run_turn(session, "ok tiền về bao nhiêu")
+    assert answer.status == "DONE" and "890.000" in answer.message
+    wrong = app.agent.run_turn(session, "bao nhiêu cơ")
+    assert wrong.status == "HUMAN_PENDING" and "900.000" not in wrong.message
+
+
+def test_receipt_of_one_customer_is_unknown_to_another_thread(tmp_path, session):
+    app = app_at(
+        tmp_path,
+        *returns(),
+        say("Đã hoàn 890.000 đ cho đơn GM1024, mã GD24."),
+        say('{"decision":"pass","failures":[]}'),
+        plan("policy", "explain_refund"),
+        say("Bạn được hoàn 890.000 đ, mã GD24."),
+        say("Bạn được hoàn 890.000 đ, mã GD24."),
+    )
+    app.agent.run_turn(session, REFUND)
+    app.agent.resume(session, approval(session))
+    other = session.model_copy(update={"customer_id": "C02", "thread_id": "T9"})
+    assert "890.000" not in app.agent.run_turn(other, "tiền về bao nhiêu").message
+
+
+def test_order_on_its_way_explains_why_it_cannot_be_returned(app, session):
+    other = session.model_copy(update={"customer_id": "C02"})
+    host = Host(other, app.shop, app.agent.events.emit)
+    host.call(OrderCall(call_id="o", args={"order_id": "GM1025"}))
+    host.passages = {p.chunk_id: p for p in app.agent.policies.chunks}
+    text = "Đơn GM1025 hiện đang vận chuyển, chưa giao thành công nên chưa đủ điều kiện đổi trả [doi-tra#1]."
+    assert check_answer(host, text, "Đổi đơn GM1025 giúp mình, bị lỗi rồi") == []
+    wrong = "Đơn GM1025 đã giao thành công nên đủ điều kiện đổi [doi-tra#1]."
+    assert check_answer(host, wrong, "Đổi đơn GM1025 giúp mình")
+
+
+def test_customers_own_number_may_only_be_attributed(host):
+    question = "Mình mua KB68 được 10 ngày rồi giờ muốn trả"
+    ok = "Yêu cầu được gửi trong 7 ngày kể từ lúc giao thành công [doi-tra#1]. Bạn cho biết đã mua được 10 ngày."
+    assert check_answer(host, ok, question) == []
+    assert check_answer(host, "Hạn đổi trả là 10 ngày [doi-tra#1].", question)

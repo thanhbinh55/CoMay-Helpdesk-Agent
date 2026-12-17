@@ -55,9 +55,18 @@ def numbers(text: str) -> set[str]:
     return {n.replace(".", "").replace(",", "") for n in _NUMBER.findall(text)}
 
 
+# "Bạn cho biết đã mua được 10 ngày" repeats the customer and confirms nothing.
+_ATTRIBUTED = re.compile(
+    r"\bbạn (?:có )?(?:nói|cho biết|kể|báo)[^.,;\d]{0,40}(\d+) (?:ngày|tháng|tuần|giờ|năm)\b", re.I
+)
+
+
 def without_correction(claim: str, question: str) -> str:
-    """Only the explicitly denied occurrence may come from the customer's question."""
-    return _CORRECTION.sub(lambda m: "" if m[1] in numbers(question) else m[0], claim)
+    """The customer's own number may be denied or attributed to them, and used in no other way."""
+    said = numbers(question)
+    for pattern in (_CORRECTION, _ATTRIBUTED):
+        claim = pattern.sub(lambda m: "" if m[1] in said else m[0], claim)
+    return claim
 
 
 def grounded(claim: str, sources: list[Passage], question: str, facts: str) -> bool:

@@ -50,7 +50,9 @@ class Reviewer:
                 "policies": {p.chunk_id: p.content for p in host.passages.values()},
                 "tool_results": evidence,
                 "return_checks": checks,
-                "completed_transactions": [r.model_dump(mode="json") for r in host.receipts],
+                "completed_transactions": [
+                    r.model_dump(mode="json") for r in [*host.settled, *host.receipts]
+                ],
             },
         }
 
