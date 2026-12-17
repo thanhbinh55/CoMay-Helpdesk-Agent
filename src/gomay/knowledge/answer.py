@@ -20,6 +20,7 @@ from .research import (
     ModelCall,
     Research,
     Search,
+    covers,
     outside_policy,
     relevant,
     research,
@@ -56,6 +57,10 @@ _EQUIVALENTS = (
 class _Sentence(Contract):
     text: Text = Field(max_length=300)
     refs: list[ChunkId] = Field(min_length=1, max_length=2)
+
+
+_WARRANTY = frozenset({"warranty", "damage"})
+_RETURNS = frozenset({"exchange", "refund", "same_sku", "defect_check", "out_of_stock"})
 
 
 class _Answer(Contract):
@@ -100,7 +105,7 @@ def answer(
     found = search_once(search, question, sku)
     draft = write_answer(question, found.passages, model_call)
     if not draft.claims or found.assessment.missing:
-        found = retry(search, found, sku, model_call)
+        found = retry(search, found, sku, model_call, unanswered=not draft.claims)
         if found.rewritten:
             draft = write_answer(question, found.passages, model_call)
     missing = found.assessment.missing
@@ -148,9 +153,14 @@ def write_answer(question: str, passages: list[Passage], model_call: ModelCall) 
         return Draft(message=NOT_FOUND, claims=[], call_ids=[])
     sources = {p.chunk_id: p for p in passages}
     claims = _claims(reply.sentences, question, sources)
-    covered = {t for c in claims for ref in c.refs for t in relevant(question, sources[ref])}
-    if not claims or any(relevant(question, p) - covered for p in passages):
+    if not claims:
         return fallback
+    # A two-part question keeps both parts: quote a passage for a topic the reply left out.
+    covered = {t for c in claims for ref in c.refs for t in relevant(question, sources[ref])}
+    if covered:
+        for passage in select(question, passages):
+            if relevant(question, passage) - covered - SHAPE:
+                claims.append(Claim(claim=passage.content, refs=[passage.chunk_id]))
     return Draft(
         message=" ".join(f"{c.claim} {' '.join(f'[{r}]' for r in c.refs)}" for c in claims),
         claims=claims,
@@ -173,11 +183,25 @@ def _claims(sentences: list[_Sentence], question: str, sources: dict[str, Passag
         for ref in sentence.refs:
             if ref not in sources:
                 return []  # An invented source discredits the whole reply.
-            if topics(question) and not relevant(question, sources[ref]):
+            if _other_subject(question, sources[ref]):
                 continue  # Right number, wrong subject.
             quote = sources[ref].content
             claims.setdefault(quote, Claim(claim=quote, refs=[ref]))
     return list(claims.values())
+
+
+def _other_subject(question: str, passage: Passage) -> bool:
+    """Warranty and returns have similar rules with different numbers. One never answers for the other.
+
+    Elsewhere the model's reading beats a keyword list, which cannot know every way to ask.
+    """
+    asked, offered = set(topics(question)), covers(passage)
+    about_warranty, about_returns = asked & _WARRANTY, asked & _RETURNS
+    if about_warranty and not about_returns:
+        return bool(offered & _RETURNS) and not offered & _WARRANTY
+    if about_returns and not about_warranty:
+        return bool(offered & _WARRANTY) and not offered & _RETURNS
+    return False
 
 
 def _title(passage: Passage) -> str:

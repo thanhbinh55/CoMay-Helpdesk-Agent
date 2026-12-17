@@ -62,7 +62,9 @@ def test_ungrounded_sentence_falls_back_to_quotes(text, ref, why, policies):
     found = passages(policies, "doi-tra#1", "doi-tra#2", "doi-tra#5")
     question = "Thời hạn đổi hàng là bao lâu?"
     draft = write_answer(question, found, says((text, ref)))
-    assert draft == quote_answer(question, found), why
+    sources = {p.chunk_id: p.content for p in found}
+    assert draft.claims and text not in draft.message, why
+    assert all(c.claim == sources[c.refs[0]] for c in draft.claims), "only approved text is sent"
 
 
 def test_model_may_say_the_documents_do_not_answer(policies):
@@ -530,3 +532,25 @@ def test_invented_source_discredits_the_reply(policies):
     found = passages(policies, "bao-hanh#1")
     reply = says(("Bảo hành 12 tháng.", "bao-hanh#1"), ("Có thêm quà tặng.", "qua-tang#1"))
     assert write_answer(question, found, reply) == quote_answer(question, found)
+
+
+def test_second_pass_leads_when_the_first_was_rejected(policies):
+    """Keywords may misread the question, so a rejected first pass must not crowd out the new sources."""
+    question = "App hẹn thứ Hai mà nay thứ Năm vẫn bặt tăm, shop hỏi giúp bưu cục nhé?"
+
+    def model(purpose, payload):
+        if purpose == "rewrite_query":
+            return {"query": "đơn trễ hơn dự kiến; đơn vị vận chuyển"}
+        found = {p["id"]: p["text"] for p in payload["data"]["passages"]}
+        if "van-chuyen#2" not in found:
+            return {"supported": False, "sentences": []}
+        sentence = {"text": found["van-chuyen#2"], "refs": ["van-chuyen#2"]}
+        return {"supported": True, "sentences": [sentence]}
+
+    def search(query, sku):
+        if query == question:
+            return passages(policies, "bao-hanh#1", "doi-tra#1", "doi-tra#4")
+        return policies.search_policy(query, sku)
+
+    draft, found = answer(search, question, None, model)
+    assert draft.claims[0].refs == ["van-chuyen#2"] and len(found.queries) == 2

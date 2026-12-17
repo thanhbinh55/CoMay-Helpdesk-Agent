@@ -144,9 +144,17 @@ def assess(question: str, passages: list[Passage]) -> Assessment:
 
 
 def rewrite(
-    question: str, sku: str | None, missing: tuple[str, ...], model_call: ModelCall | None = None
+    question: str,
+    sku: str | None,
+    missing: tuple[str, ...],
+    model_call: ModelCall | None = None,
+    *,
+    unanswered: bool = False,
 ) -> str | None:
-    """One better query that keeps the model number and the intent, or None if there is none."""
+    """One better query that keeps the model number and the intent, or None if there is none.
+
+    After an unanswered first pass the recognised topics are in doubt, so the new query may name others.
+    """
     if outside_policy(question):
         return None
     if model_call:
@@ -162,7 +170,8 @@ def rewrite(
         }
         try:
             query = _Rewrite.model_validate(model_call("rewrite_query", payload)).query
-            if _safe_rewrite(question, sku, query):
+            query = query.replace(";", ",")  # Models separate search terms this way.
+            if _safe_rewrite(question, sku, query, same_topics=not unanswered):
                 return " ".join(query.split())
         except (ValidationError, RuntimeError):
             pass
@@ -170,7 +179,7 @@ def rewrite(
     if not terms:
         return None
     query = " ".join([*find_skus(question), *terms])
-    return query if _safe_rewrite(question, sku, query) else None
+    return query if _safe_rewrite(question, sku, query, same_topics=True) else None
 
 
 def _negations(text: str) -> list[str]:
@@ -181,7 +190,7 @@ def _negations(text: str) -> list[str]:
     ]
 
 
-def _safe_rewrite(question: str, sku: str | None, query: str) -> bool:
+def _safe_rewrite(question: str, sku: str | None, query: str, *, same_topics: bool) -> bool:
     original = set(find_skus(question))
     if not original <= set(find_skus(query)) <= original | {sku}:
         return False
@@ -196,7 +205,7 @@ def _safe_rewrite(question: str, sku: str | None, query: str) -> bool:
     if set(_QUANTITY.findall(fold(query))) - set(_QUANTITY.findall(fold(question))):
         return False
     asked = set(topics(question))
-    return not asked or asked == set(topics(query))
+    return not same_topics or not asked or asked == set(topics(query))
 
 
 def search_once(search: Search, question: str, sku: str | None) -> Research:
@@ -210,21 +219,31 @@ def search_once(search: Search, question: str, sku: str | None) -> Research:
 
 
 def retry(
-    search: Search, first: Research, sku: str | None, model_call: ModelCall | None
+    search: Search,
+    first: Research,
+    sku: str | None,
+    model_call: ModelCall | None,
+    *,
+    unanswered: bool = False,
 ) -> Research:
+    """The one extra pass. `unanswered` means a reader found no answer in the first passages."""
     question = first.queries[0]
     if first.rewritten:
         return first
-    query = rewrite(question, sku, first.assessment.missing, model_call)
+    missing = first.assessment.missing
+    query = rewrite(question, sku, missing, model_call, unanswered=unanswered)
     if not query or normalise(query) == normalise(question):
         return first
     again = search_once(search, query, sku).passages
+    if unanswered:
+        # The first pass was read and rejected, so it may only fill the slots left over.
+        merged = list({p.chunk_id: p for p in [*again, *first.passages]}.values())[:TOP_K]
+        return Research(merged, [question, query], assess(question, merged))
     # Preserve one source per topic before filling spare slots with redundant matches.
     # An existing citation must never change its meaning on the second pass.
     by_id = {p.chunk_id: p for p in first.passages}
     fresh = [p for p in again if p.chunk_id not in by_id]
-    missing = set(first.assessment.missing)
-    closing = [p for p in fresh if not missing or relevant(question, p) & missing]
+    closing = [p for p in fresh if not missing or relevant(question, p) & set(missing)]
     pool = list(dict.fromkeys([*closing, *first.passages, *fresh]))
     covered: set[str] = set()
     chosen = []
