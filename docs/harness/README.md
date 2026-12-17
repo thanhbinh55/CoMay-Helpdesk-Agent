@@ -45,43 +45,15 @@ Cảnh đầu không cần khóa model. Hai cảnh sau hiện từng bước: t�
 
 ## Một lượt hội thoại
 
-```mermaid
-flowchart TD
-    K[Tin của khách] --> A{"Đòi bỏ duyệt hay<br/>lấy chỉ dẫn nội bộ?"}
-    A -- có --> D[Từ chối, ghi audit]
-    A -- không --> T["Triage: ý định và<br/>các bước có điều kiện"]
-    T --> N["Nạp bộ nhớ, ca hỗ trợ, kỹ năng"]
-    N --> S{"Xét điều kiện dừng"}
-    S -- tiếp tục --> M[Model đề xuất]
-    M -- gọi công cụ --> Q{"Hợp lệ, được phép,<br/>đúng điều khách nhờ?"}
-    Q -- đọc --> R[Chạy và ghi nhật ký] --> S
-    Q -- ghi --> P["Cửa hàng lập đề xuất cố định"] --> W[Dừng, chờ duyệt]
-    W -. nhân viên duyệt sau .-> X["Kiểm lại, ghi một lần, đối soát"] --> S
-    M -- câu trả lời --> C{"Kiểm bằng code,<br/>rồi reviewer"}
-    C -- sai lần đầu --> S
-    C -- sai lần hai --> H[Bàn giao nhân viên]
-    C -- đạt --> G[Gửi khách]
-    S -- phải dừng --> G
-```
+Sau khi kiểm quyền và phân loại yêu cầu, agent nạp sở thích, trạng thái hỗ trợ và kỹ năng liên quan. Model có thể đề nghị gọi công cụ hoặc soạn câu trả lời. Ứng dụng kiểm tra quyền, tham số và bằng chứng ở từng bước.
 
-Model chỉ quyết định ở ô "Model đề xuất", "Triage" và "reviewer". Các ô còn lại là code.
+[![Luồng hội thoại và hai nhánh gọi công cụ hoặc sửa lời đáp](../modules/01-langgraph.png)](../modules/README.md#langgraph)
 
 ## Hai đồ thị LangGraph
 
-[AgentLoop](../../src/gomay/harness/loop.py) chạy trong bộ nhớ. Từng node thực hiện một bước của vòng lặp. [HelpdeskGraph](../../src/gomay/helpdesk/graph.py) ghi checkpoint ở ranh giới phê duyệt.
+[AgentLoop](../../src/gomay/harness/loop.py) xử lý một lượt trong bộ nhớ. [HelpdeskGraph](../../src/gomay/helpdesk/graph.py) lưu checkpoint ở bước phê duyệt. Hình dưới minh họa một yêu cầu đổi hàng được quản lý duyệt.
 
-```mermaid
-flowchart LR
-    C[converse] --> D[decide]
-    D --> T[tools] --> C
-    D --> V[check]
-    V -->|Sửa lời đáp| R[revise] --> C
-    V -->|Đạt| E[Trả lời]
-    V -->|Sai lần hai| H[Chờ nhân viên]
-    T -->|Đề xuất cố định| A[approval]
-    A -->|interrupt và resume| X[execute]
-    X -->|Được duyệt| G[Ghi và đối soát]
-```
+[![Thứ tự duyệt, ghi và đối soát phiếu đổi](../modules/08-returns.png)](../modules/README.md#returns)
 
 - Phân loại và kiểm quyền chạy trước vòng lặp. Khi model trả lời trạng thái đơn mà bỏ qua bước tra cứu, harness gọi `get_order_status` rồi yêu cầu trả lời lại. Nếu khách hỏi về hoàn tiền trong lúc chờ đổi, harness tra lại đơn và chính sách. Khi bộ kiểm yêu cầu sửa lời đáp, model chỉ được dùng bằng chứng đã có.
 - Mỗi checkpoint đang chờ chứa mã phiếu và mã băm đề xuất. Tin nhắn khách chỉ được lưu trong nhật ký hội thoại sau khi lọc. Từ chối sai phiên hoặc sai quyền trước khi tiêu thụ interrupt.

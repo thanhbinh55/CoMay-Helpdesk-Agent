@@ -1,107 +1,154 @@
-# Gõ Mây · Helpdesk Agent
+<p align="center">
+  <img src="docs/gomay.jpg" width="100%" alt="Bàn phím cơ Gõ Mây với phím hình đám mây màu vàng">
+</p>
 
-Trợ lý AI cho cửa hàng bàn phím cơ giả lập. Agent hỗ trợ xử lý lỗi bàn phím, tra đơn và tồn kho, giải thích chính sách, mở phiếu hỗ trợ và xử lý đổi trả có phê duyệt.
+<h1 align="center">Gõ Mây · Helpdesk Agent</h1>
 
-**[Bảng phân công](docs/team/README.md)** · [Quy tắc Git và PR](CONTRIBUTING.md) · [Hợp đồng v1](docs/team/CONTRACT.md) · [Ca kiểm thử](docs/team/CASES.md)
+<p align="center">
+  Trợ lý tiếng Việt cho cửa hàng bàn phím cơ giả lập.<br>
+  Tra đơn, hướng dẫn sửa lỗi và xử lý đổi trả có người phê duyệt.
+</p>
 
-| [A · Điều phối & LLM](docs/team/A.md) | [B · Bộ nhớ & RAG](docs/team/B.md) | [C · Tool & đổi trả](docs/team/C.md) | [D · Kiểm chứng & eval](docs/team/D.md) |
-|---|---|---|---|
-| `src/gomay/agent` | `src/gomay/knowledge` | `src/gomay/shop` | `src/gomay/quality` |
+<p align="center">
+  <a href="https://github.com/thanhbinh55/CoMay-Helpdesk-Agent/actions/workflows/ci.yml"><img alt="CI trên main" src="https://github.com/thanhbinh55/CoMay-Helpdesk-Agent/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="pyproject.toml"><img alt="Python 3.11 và 3.12" src="https://img.shields.io/badge/Python-3.11%20%7C%203.12-306998?logo=python&amp;logoColor=white"></a>
+  <a href="src/gomay/harness/loop.py"><img alt="LangGraph 1.x" src="https://img.shields.io/badge/LangGraph-1.x-164947?logo=langgraph&amp;logoColor=white"></a>
+  <a href="src/gomay/contracts"><img alt="Pydantic 2" src="https://img.shields.io/badge/Pydantic-2-AC305C?logo=pydantic&amp;logoColor=white"></a>
+  <a href="src/gomay/helpdesk/shop"><img alt="SQLite" src="https://img.shields.io/badge/SQLite-003B57?logo=sqlite&amp;logoColor=white"></a>
+</p>
 
-## Chạy sau khi clone
-
-Dùng Python 3.11 và [uv](https://docs.astral.sh/uv/). Chạy từ thư mục gốc. Bản demo dùng dữ liệu giả, không cần API key.
-
-```bash
-uv sync --locked
-python3 scripts/team.py
-uv run --locked pytest -q
-uv run --locked python -m gomay demo --stock available
-uv run --locked python -m gomay demo --stock empty
-uv run --locked python -m gomay demo --stock timeout
-uv run --locked python -m evals.run --check
-```
-
-## Chạy hội thoại
-
-`python -m gomay` và `python -m gomay.helpdesk` cùng dùng [harness](docs/harness/README.md), cửa hàng SQLite, bộ nhớ và hàng chờ duyệt. Khi dùng model thật, tạo `.env` theo [.env.example](.env.example) nếu chưa có. FIT-AI nhận `FITAI_API_KEY` hoặc bộ ba `MODEL_ID`, `MODEL_BASE_URL`, `MODEL_API_KEY`.
-
-```bash
-uv run --locked python -m gomay seed --profile demo
-uv run --locked python -m gomay --as-of 2026-12-17T09:00 chat --customer C01 --thread T1 --steps
-uv run --locked python -m gomay chat --offline --customer C02 --message "Tra đơn GM1025"
-```
-
-- Mốc `--as-of` giúp tái hiện thời hạn đổi trả của bộ mẫu. Nếu bỏ qua, CLI dùng giờ hiện tại ở Việt Nam. Dùng cùng mốc khi chạy lệnh duyệt.
-- `--steps` in diễn biến trên stderr. `chat --message` trả JSON. `--offline` sử dụng bộ quy tắc mẫu, tắt reviewer bằng LLM và giữ nguyên kiểm chứng bằng code. Lệnh `demo` chạy riêng tình huống chỉ đọc X02.
-- Dữ liệu đặt trong `.local/helpdesk`. Dùng `--home` trước tên lệnh hoặc đặt `GOMAY_STATE_DIR` để chọn kho khác. `seed` khởi tạo nếu cần và giữ dữ liệu đã có. Lịch sử và phiếu cũ trong `.local/gomay` thuộc nhánh A trước tích hợp, không tự nhập sang kho mới. Mã phiếu chỉ có ý nghĩa trong kho đã tạo ra nó.
-
-**Nhân viên** đặt mật khẩu riêng trong `.env` theo tài khoản. S01 dùng `GOMAY_STAFF_TOKEN`, S02 dùng `GOMAY_S02_TOKEN`, M01 dùng `GOMAY_MANAGER_TOKEN`. CLI hỏi mật khẩu qua terminal trước khi mở danh sách hay xử lý ca. Chỉ quản lý được duyệt đổi hoặc hoàn. Xem đúng mã trong danh sách trước khi duyệt.
-
-```bash
-uv run --locked python -m gomay staff list --actor M01
-uv run --locked python -m gomay --as-of 2026-12-17T09:00 staff approve R24 --actor M01
-```
-
-Xem [hướng dẫn theo dõi hội thoại và bàn giao ca](docs/harness/operations.md) để tra nguồn, chuyển ca, đối soát biên nhận và kiểm tra kế hoạch eval.
-
-## Một câu hỏi, hai ý định
+<p align="center">
+  <a href="#chạy-sau-khi-clone">Chạy thử</a> ·
+  <a href="#kiến-trúc-ai">Kiến trúc</a> ·
+  <a href="docs/modules/README.md">10 sơ đồ</a> ·
+  <a href="docs/harness/operations.md">Vận hành</a> ·
+  <a href="#đánh-giá">Đánh giá</a> ·
+  <a href="CONTRIBUTING.md">Đóng góp</a>
+</p>
 
 > “Đơn GM1024 bị lỗi phím cách. Còn KB68 thì đổi giúp mình. Nếu hết, mình có được hoàn tiền không?”
 
-Agent xác minh đơn, đối chiếu chính sách và tra tồn kho KB68. Kết quả tra cứu quyết định bước tiếp theo.
+Gõ Mây tách yêu cầu **đổi hàng** khỏi câu hỏi về **quyền được hoàn tiền**. Agent kiểm tra đơn, tra tồn kho và tìm chính sách theo mẫu bàn phím. Nếu đủ điều kiện đổi, agent lập phiếu chờ quản lý duyệt. Nếu hết hàng, khách nhận được giải thích kèm nguồn. Nếu tra kho thất bại, agent báo rõ phần chưa xác minh được.
 
-| Tình huống | Cách xử lý |
-|---|---|
-| Còn hàng và đủ điều kiện đổi | Lập đề xuất đổi, chờ nhân viên duyệt rồi kiểm tra lại tồn trước khi ghi. |
-| Hết hàng | Giải thích điều kiện hoàn tiền kèm nguồn. Khách mới hỏi về quyền lợi nên agent không lập lệnh hoàn. |
-| Chưa xác minh được tồn | Báo phần chưa kiểm tra được. Giữ cả hai nhánh chờ xác minh. |
+## Chạy sau khi clone
+
+Cần [uv](https://docs.astral.sh/uv/) và Python 3.11 hoặc 3.12. Dự án chọn Python 3.11 theo [`.python-version`](.python-version). Lần chạy đầu dùng dữ liệu mẫu và không cần API key.
+
+```bash
+git clone https://github.com/thanhbinh55/CoMay-Helpdesk-Agent.git
+cd CoMay-Helpdesk-Agent
+uv sync --locked
+uv run --locked python -m gomay seed --profile demo
+uv run --locked python -m gomay chat --offline --customer C02 --message "Tra đơn GM1025"
+```
+
+Trên kho mẫu mới, lệnh cuối trả về JSON.
+
+```json
+{
+  "status": "DONE",
+  "message": "Đơn GM1025 (SW01) đang vận chuyển (in_transit).",
+  "request_id": null
+}
+```
+
+Để thử yêu cầu đổi hàng ở trên, mở phiên của khách C01 tại thời điểm đơn mẫu còn hạn đổi. Dán câu hỏi vào dòng nhắc `Bạn:`. Dùng `/requests` để xem phiếu và `/quit` để thoát.
+
+```bash
+uv run --locked python -m gomay --as-of 2026-12-17T09:00 chat --offline --customer C01 --thread T1 --steps
+```
+
+Khi thấy `WAIT_APPROVAL`, cửa hàng vẫn chưa đổi hàng. Ghi lại mã phiếu trong `/requests` để [kiểm tra và duyệt phiếu](#phê-duyệt-giao-dịch).
+
+<details>
+<summary><strong>Thử ba kết quả tra kho mà không thay đổi dữ liệu</strong></summary>
+
+Lệnh `demo` chạy [kịch bản X02 chỉ đọc](src/gomay/agent/demo.py). Dùng `chat` khi cần thử cả quy trình phê duyệt.
+
+```bash
+uv run --locked python -m gomay demo --stock available
+uv run --locked python -m gomay demo --stock empty
+uv run --locked python -m gomay demo --stock timeout
+```
+
+</details>
 
 ## Kiến trúc AI
 
-[AgentLoop](src/gomay/harness/loop.py) điều phối từng bước bằng LangGraph trong bộ nhớ. Model đọc kết quả tool rồi quyết định tiếp. Khi bộ kiểm yêu cầu sửa câu trả lời, hệ thống khóa tool. [HelpdeskGraph](src/gomay/helpdesk/graph.py) lưu checkpoint riêng cho từng phiếu. Việc khôi phục kiểm tra phiên gốc, quyền và nội dung đề xuất trước khi chạy tiếp.
+Gõ Mây dùng hai đồ thị LangGraph. [`AgentLoop`](src/gomay/harness/loop.py) chạy trong bộ nhớ, chọn bước tiếp theo sau mỗi kết quả công cụ. [`HelpdeskGraph`](src/gomay/helpdesk/graph.py) lưu checkpoint theo mã phiếu để nhân viên có thể tiếp tục xử lý sau khi ứng dụng khởi động lại.
 
-[![LangGraph điều phối mô hình, bộ nhớ, kỹ năng, công cụ và bước kiểm chứng của Gõ Mây](docs/architecture.png)](docs/architecture.svg)
+[![CLI kết nối tới AgentLoop. Agent dùng model, bộ nhớ và tra cứu chính sách. Thao tác ghi qua HelpdeskGraph trước khi đến cửa hàng SQLite.](docs/architecture.png)](docs/architecture.svg)
 
-[Sơ đồ vector](docs/architecture.svg) · [Excalidraw](GoMay-Harness.excalidraw) · [Thiết kế và tiêu chí nghiệm thu](GoMay-Helpdesk-Agent.pdf)
+[Phóng to sơ đồ](docs/architecture.svg) · [Bản Excalidraw](GoMay-Harness.excalidraw) · [10 mô-đun và mã nguồn](docs/modules/README.md) · [PDF có mục lục](docs/GoMay-Modules.pdf)
 
-Một agent dùng hai kỹ năng chuyên biệt cho **hỗ trợ kỹ thuật** và **đổi trả**. LLM đề xuất kế hoạch. LangGraph kiểm tra điều kiện chuyển nhánh và quyền thực thi. Công cụ MCP cung cấp dữ liệu đơn hàng và tồn kho. RAG cung cấp chính sách và hướng dẫn kỹ thuật.
+### Công nghệ
 
-### Sơ đồ chi tiết
+| Thành phần | Công nghệ và vai trò |
+| --- | --- |
+| [Điều phối](src/gomay/helpdesk/agent.py) | **LangGraph** điều phối công cụ, kiểm tra câu trả lời và giới hạn số bước. Hai kỹ năng chuyên biệt xử lý [lỗi kỹ thuật](skills/support/SKILL.md) và [đổi trả](skills/returns/SKILL.md). |
+| [Mô hình](src/gomay/models/config.py) | **OpenAI Python SDK** gọi Qwen-27B qua FIT-AI hoặc một endpoint tương thích. Chế độ `--offline` dùng quy tắc cục bộ. |
+| [Truy xuất chính sách](src/gomay/knowledge/README.md) | **BM25 + vector** tìm đoạn theo sản phẩm. Reciprocal Rank Fusion hợp nhất thứ hạng. Cấu hình mặc định `rerank` xếp hạng lại trước khi lấy tối đa 3 đoạn. |
+| [Dữ liệu và phiên](src/gomay/helpdesk/app.py) | **SQLite** lưu giao dịch, sở thích, ca hỗ trợ và checkpoint ở các tệp riêng. **JSONL** lưu lịch sử theo khách và phiên. |
+| [Cổng công cụ](src/gomay/helpdesk/shop/specs.py) | **Pydantic** kiểm tra cấu trúc dữ liệu. CLI gọi trực tiếp cửa hàng theo mặc định. Thêm `--mcp` trước `chat` để gọi 5 công cụ qua **MCP stdio**. `search_policy` vẫn chạy cục bộ. |
+| [Kiểm chứng](src/gomay/helpdesk/checks.py) | **AnswerCheck** đối chiếu câu trả lời với nguồn và biên nhận. Reviewer có thể kiểm tra thêm bằng model. Khi sửa nháp, agent chỉ dùng bằng chứng đã có. |
 
-[10 sơ đồ theo mô-đun](docs/modules/README.md) · [PDF có mục lục](docs/GoMay-Modules.pdf) · [Bản vẽ Excalidraw](docs/GoMay-Modules.excalidraw)
+## Chạy hội thoại
 
-| Xử lý hội thoại | Thực thi và kiểm chứng |
-|---|---|
-| [01 · Vòng lặp LangGraph](docs/modules/README.md#langgraph) | [06 · Truy xuất và kiểm chứng nguồn](docs/modules/README.md#agentic-rag) |
-| [02 · Lập kế hoạch theo ý định](docs/modules/README.md#planner) | [07 · Cổng công cụ và MCP](docs/modules/README.md#tools) |
-| [03 · Bộ nhớ qua nhiều phiên](docs/modules/README.md#memory) | [08 · Đổi trả và phê duyệt](docs/modules/README.md#returns) |
-| [04 · Dựng ngữ cảnh](docs/modules/README.md#context) | [09 · Sửa nháp và bàn giao](docs/modules/README.md#review) |
-| [05 · Hỗ trợ kỹ thuật](docs/modules/README.md#troubleshooting) | [10 · Trace, audit và eval](docs/modules/README.md#evaluation) |
+Để dùng model thật, tạo `.env` theo [`.env.example`](.env.example) nếu chưa có. Với FIT-AI, đặt `FITAI_API_KEY` hoặc `API_KEY`. Với endpoint khác, đặt `MODEL_ID`, `MODEL_BASE_URL` và `MODEL_API_KEY`. Giữ khóa trong máy và chỉ dùng dữ liệu khách giả lập khi thử.
 
-## Năng lực AI ưu tiên mở rộng
+```bash
+uv run --locked python -m gomay --as-of 2026-12-17T09:00 chat --customer C01 --thread T2 --steps
+```
 
-| Năng lực | Thiết kế | Ca kiểm thử |
-|---|---|---|
-| Hiểu yêu cầu có điều kiện | Tách từng ý thành mục tiêu, điều kiện và hành động được khách yêu cầu. Cập nhật kế hoạch khi khách đổi ý. | “Thôi, chỉ xem chính sách” hủy đề xuất đang chờ. Quyết định duyệt cũ mất hiệu lực. |
-| Bộ nhớ qua nhiều phiên | Lưu sở thích kèm nguồn và ngày. Khi khách đổi ý, bỏ bản cũ khỏi ngữ cảnh. | Cùng một khách đổi từ switch êm sang switch có tiếng. Phiên sau dùng sở thích mới, khách khác không thấy dữ kiện này. |
-| Hỗ trợ kỹ thuật nhiều lượt | Ghi nhớ mẫu bàn phím, triệu chứng và bước đã thử. Chọn câu hỏi tiếp theo từ FAQ của đúng mẫu. | Khách báo gõ một lần ra hai ký tự và đã đổi cáp. Agent bỏ qua bước đổi cáp, hỏi lỗi xảy ra với một hay nhiều phím. |
-| Tìm và kiểm chứng bằng chứng | Kết hợp BM25 và vector, xếp hạng lại theo sản phẩm và câu hỏi. Nếu chưa đủ căn cứ, viết lại truy vấn một lần. | Có hướng dẫn KB75 nhưng khách dùng KB68. Agent không áp dụng chéo khi chưa có nguồn xác nhận. |
-| Kiểm tra và bàn giao | Reviewer đối chiếu từng ý với điều khoản và kết quả công cụ. Cho sửa nháp một lần, sau đó chuyển nhân viên kèm tóm tắt. | Phát hiện nháp ghi sai thời hạn dù mã trích dẫn đúng. Nhân viên nhận được triệu chứng, các bước đã thử và phần còn thiếu. |
+| Muốn làm gì? | Cách thực hiện |
+| --- | --- |
+| Xem nguồn của câu trả lời | Gõ `/source doi-tra#1` với mã đã được trích dẫn trong phiên. |
+| Kiểm tra sở thích đã lưu | Gõ `/memory` hoặc `/recall bàn phím`. |
+| Xem chi phí và các bước đã chạy | Gõ `/usage` và `/trace`. Cờ `--steps` in từng bước ra stderr trong lúc chạy. |
+| Mở lại hội thoại | Dùng lại cùng `--customer`, `--thread` và thư mục dữ liệu. |
 
-## Phân quyền công cụ
+Dữ liệu mặc định nằm tại `.local/helpdesk`. Lệnh `seed` giữ dữ liệu cũ. Để thử riêng, đặt `GOMAY_STATE_DIR` hoặc thêm `--home <thư-mục>` trước tên lệnh. Nếu bỏ `--as-of`, ứng dụng dùng giờ hiện tại ở Việt Nam.
 
-| Mức | Công cụ | Điều kiện |
-|---|---|---|
-| 0 · Đọc cục bộ | `get_order_status`, `check_stock`, `search_policy`, `get_operation` | Kiểm chủ đơn và phiên cho dữ liệu riêng |
-| 1 · Đọc qua mạng | Chưa sử dụng | Dự phòng cho HTTP |
-| 2 · Ghi có thể hoàn tác | `create_ticket` | Nhân viên duyệt |
-| 3 · Đổi trả | `apply_return` | Quản lý duyệt, kiểm lại đơn, tiền, tồn và giao dịch |
+### Phê duyệt giao dịch
+
+Nhân viên hoặc quản lý có thể duyệt mở ticket. **Chỉ quản lý được duyệt đổi hàng hoặc hoàn tiền.** Đặt mật khẩu riêng cho tài khoản cần dùng trong `.env`. CLI hỏi mật khẩu qua terminal.
+
+| Tài khoản | Vai trò | Biến môi trường |
+| --- | --- | --- |
+| `S01`, `S02` | Nhân viên | `GOMAY_STAFF_TOKEN`, `GOMAY_S02_TOKEN` |
+| `M01` | Quản lý | `GOMAY_MANAGER_TOKEN` |
+
+Trước khi duyệt, thay `R24` bằng mã phiếu thực tế và kiểm tra nội dung. Các lệnh dưới đây tiếp tục ví dụ offline trên cùng kho dữ liệu.
+
+```bash
+uv run --locked python -m gomay staff list --actor M01
+uv run --locked python -m gomay staff inspect R24 --actor M01
+```
+
+Nếu thông tin khớp và bạn muốn thực hiện giao dịch trong cửa hàng mẫu, dùng lại mốc thời gian lúc lập phiếu.
+
+```bash
+uv run --locked python -m gomay --as-of 2026-12-17T09:00 staff approve R24 --actor M01 --offline
+```
+
+Khi xác minh được giao dịch, CLI trả về `DONE` và mã giao dịch, ví dụ `GD24`. Nếu chưa xác minh được giao dịch, hệ thống tạm khóa ghi và chuyển ca cho nhân viên. Xem [quy trình bàn giao và đối soát](docs/harness/operations.md) trước khi xử lý tiếp.
 
 ## Đánh giá
 
-[Hướng dẫn đo và đối chiếu hai cấu hình](runs/README.md) dùng `evals.run --mode live` với model thật. Lệnh `--check` chỉ kiểm đầu vào của [10 ca](cases.json) và [8 câu chuẩn](golden.json). Để thử toàn bộ quy trình ngoại tuyến, chạy `python3 scripts/check_submission.py`.
+Bộ kiểm thử gồm [10 tình huống hội thoại](cases.json), trong đó có 3 ca prompt injection, và [8 câu truy xuất chuẩn](golden.json) để đo Recall@3. Các lệnh sau chạy ngoại tuyến.
 
-Chạy 10 ca bắt buộc ít nhất 3 lần mỗi ca, gồm 3 ca prompt injection. Đo Recall@3 trên 8 câu chính sách. Chạy riêng các ca mở rộng để đo tỷ lệ chọn đúng nhánh, hỏi lặp, trích sai và ghi ngoài yêu cầu.
+```bash
+uv run --locked pytest -q
+uv run --locked python -m evals.run --check
+uv run --locked python -m gomay eval --plan --trials 3
+```
 
-**Thử nghiệm đầu tiên** · Giữ cố định model, prompt và dữ liệu. So sánh truy xuất kết hợp trước và sau khi thêm bước xếp hạng lại. Báo cáo Recall@3 và số câu trả lời dùng sai tài liệu theo mẫu bàn phím.
+`--check` kiểm tra dữ liệu đầu vào. `--plan` liệt kê các ca dự kiến. Để kiểm tra cả hai cấu hình từ bản clone sạch của commit hiện tại, chạy `python3 scripts/check_submission.py`.
+
+Để đo bằng model thật, làm theo [hướng dẫn so sánh `base` và `rerank`](runs/README.md). Chạy mỗi cấu hình 3 lần trên từng ca và giữ nguyên model, mã nguồn, prompt cùng dữ liệu. Đối chiếu cả câu trả lời, nhật ký công cụ và giao dịch thực tế. Các lần gọi API có thể phát sinh chi phí.
+
+## Tài liệu dự án
+
+- [Hướng dẫn harness](docs/harness/README.md) và [hợp đồng dữ liệu v1](docs/team/CONTRACT.md)
+- [Kịch bản kiểm thử](docs/team/CASES.md) và [bản thiết kế ban đầu](GoMay-Helpdesk-Agent.pdf)
+- [Phân công nhóm](docs/team/README.md), [quy trình đóng góp](CONTRIBUTING.md) và [nguồn tham khảo](THIRD_PARTY_NOTICES.md)
