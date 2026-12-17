@@ -6,7 +6,7 @@
 
 **Sở hữu** [agent/](../../src/gomay/agent/), [__main__.py](../../src/gomay/__main__.py), [contracts/agent.py](../../src/gomay/contracts/agent.py), [tests/agent/](../../tests/agent/), môi trường, lock và công cụ nhóm. A nối các module. B/C/D có thể dùng mẫu v1 trước khi ghép.
 
-- [ ] **A1** · `todo` · Phân loại và gọi model (F1)
+- [ ] **A1** · `doing` · Phân loại và gọi model (F1)
 
   Trong `planner.py`, thêm adapter thật và giả, chốt cấu hình với D. Trả Triage, giữ số 0 đầu. E01 sửa được JSON sai. X06 dừng khi sai 3 lần, hỏi lại khi thiếu mã. Không cho model cấp quyền.
 
