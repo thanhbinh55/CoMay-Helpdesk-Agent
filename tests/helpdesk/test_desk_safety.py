@@ -34,3 +34,9 @@ def test_invalid_case_id_cannot_alias_another_or_overflow(desk, session, bad):
     with pytest.raises(DeskError):
         desk.claim(bad, "S01")
     assert desk.current(session).status == "HUMAN_PENDING"
+
+
+def test_multiple_handoffs_keep_distinct_reasons_and_unsettled_request(desk, session):
+    desk.open(session, "x", "Cáp lỗi", request_id="R24", failures=[{"rule": "A"}])
+    again = desk.open(session, "y", "Thêm lỗi", failures=[{"rule": "A"}, {"rule": "B"}])
+    assert again.details == {"request_id": "R24", "failures": [{"rule": "A"}, {"rule": "B"}]}

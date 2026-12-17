@@ -105,6 +105,11 @@ class StaffDesk:
                 saved = json.loads(row["details"])
                 if details.get("request_id"):
                     saved["request_id"] = details["request_id"]
+                if details.get("failures"):
+                    failures = saved.setdefault("failures", [])
+                    for issue in details["failures"]:
+                        if issue not in failures:
+                            failures.append(issue)
                 db.execute(
                     "UPDATE cases SET summary=?, details=? WHERE id=?",
                     (joined, json.dumps(saved, ensure_ascii=False), row["id"]),
