@@ -70,6 +70,8 @@ class StaffDesk:
         )
         with self._lock, source as db, db:
             db.row_factory = sqlite3.Row
+            # Ownership and unread checks must stay valid until their updates commit.
+            db.execute("BEGIN IMMEDIATE")
             yield db
 
     def open(self, session: Session, reason: str, summary: str, **details) -> Case:

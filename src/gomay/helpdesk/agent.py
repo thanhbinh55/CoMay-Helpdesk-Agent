@@ -226,11 +226,11 @@ class HelpdeskAgent:
         self, session: Session, message: str, *, signal: AbortSignal | None = None
     ) -> Turn:
         """Answer one customer message."""
-        case = self.desk.current(session)
-        if case and case.status == "HUMAN_ACTIVE":
-            return self._with_staff(session, case.assigned_to, message)
         text, phone = take_phone(clean(message))
         with self._thread(session) as thread:
+            case = self.desk.current(session)
+            if case and case.status == "HUMAN_ACTIVE":
+                return self._with_staff(thread, case.assigned_to, text)
             host = self._host(session, thread)
             host.phone = self.last_phone = phone
             with self._running(session) as loop:
@@ -336,23 +336,20 @@ class HelpdeskAgent:
                     host.passages[found.chunk_id] = found
         return host
 
-    def _with_staff(self, session: Session, staff: str, message: str) -> Turn:
-        """A person owns this thread. Keep the message for them and stay silent."""
-        with self._thread(session) as thread:
-            thread.start_turn(message)
-            thread.append("user.message", content=take_phone(clean(message))[0], context={})
-            answer = f"Nhân viên {staff} đang hỗ trợ bạn và sẽ trả lời tin này."
-            thread.append(
-                "assistant.message", content=answer, tool_calls=[], finish_reason="harness"
-            )
-            thread.append(
-                "turn.completed",
-                reason="needs_human",
-                code="human_active",
-                detail=staff,
-                answer=answer,
-                steps=0,
-            )
+    @staticmethod
+    def _with_staff(thread: Thread, staff: str, text: str) -> Turn:
+        """Record the customer's message without adding an assistant reply to the conversation."""
+        thread.start_turn(text)
+        thread.append("user.message", content=text, context={})
+        answer = f"Nhân viên {staff} đang hỗ trợ bạn và sẽ trả lời tin này."
+        thread.append(
+            "turn.completed",
+            reason="needs_human",
+            code="human_active",
+            detail=staff,
+            answer=answer,
+            steps=0,
+        )
         return Turn(status="HUMAN_ACTIVE", message=answer)
 
     @staticmethod
