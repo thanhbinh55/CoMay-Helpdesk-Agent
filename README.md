@@ -38,6 +38,8 @@ Gõ Mây dùng hai đồ thị LangGraph. [`AgentLoop`](src/gomay/harness/loop.p
 
 [![CLI kết nối tới AgentLoop. Agent dùng model, bộ nhớ và tra cứu chính sách. HelpdeskGraph quản lý duyệt ghi, AnswerCheck kiểm bản nháp, StaffDesk nhận bàn giao. Bộ đánh giá đọc trace và audit.](docs/architecture.png)](docs/architecture.svg)
 
+*Sơ đồ minh họa cấu hình Qwen-27B trên FIT-AI. Từ Tool Gateway, đường xanh liền gọi trực tiếp ShopService. Đường xanh nét đứt đi qua MCP khi bật `--mcp`.*
+
 [Phóng to sơ đồ](docs/architecture.svg) · [Bản Excalidraw](GoMay-Harness.excalidraw) · [10 mô-đun và mã nguồn](docs/modules/README.md) · [PDF có mục lục](docs/GoMay-Modules.pdf)
 
 - **Hội thoại** đi từ CLI vào `AgentLoop`. Agent lấy ngữ cảnh theo khách, tra cứu cửa hàng và kiểm chứng câu trả lời trước khi gửi.
