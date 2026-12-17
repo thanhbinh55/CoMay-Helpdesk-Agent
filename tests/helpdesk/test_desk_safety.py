@@ -1,6 +1,6 @@
 import pytest
 
-from gomay.helpdesk.desk import StaffDesk
+from gomay.helpdesk.desk import DeskError, StaffDesk
 
 
 @pytest.fixture
@@ -15,3 +15,14 @@ def test_handoff_minimizes_private_data_at_rest(desk, session):
     assert case == desk.current(session)
     for private in (b"0901234567", b"khach@example.com", b"canary-cookie"):
         assert private not in desk.path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "message", ["Email test@example.com", "Số 0901234567", "x" * 4001, "xin\x1b[2Jchào"]
+)
+def test_reject_unsafe_reply_without_delivery(desk, session, message):
+    case = desk.open(session, "kỹ thuật", "lỗi cáp")
+    desk.claim(case.case_id, "S01")
+    with pytest.raises(DeskError):
+        desk.reply(case.case_id, "S01", message)
+    assert not desk.unread(session)

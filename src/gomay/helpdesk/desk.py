@@ -147,6 +147,15 @@ class StaffDesk:
             self._owned(db, case_id, staff)
             if not text.strip():
                 raise DeskError("Nội dung trả lời bị trống.")
+            if (
+                len(text) > 4000
+                or redact(text) != text
+                or any(ord(c) < 32 and c not in "\n\t" for c in text)
+            ):
+                raise DeskError(
+                    "Hãy loại dữ liệu riêng, ký tự điều khiển hoặc rút gọn câu trả lời."
+                )
+
             db.execute(
                 "INSERT INTO replies (case_id, staff, text) VALUES (?, ?, ?)",
                 (_number(case_id), staff, text.strip()),
