@@ -103,3 +103,11 @@ def test_workload_excludes_resolved_cases_and_customer_data(desk, session):
     assert desk.workload() == {"waiting": 1, "active": {"S01": 1}}
     desk.resolve("H1", "S01")
     assert desk.workload() == {"waiting": 1, "active": {}}
+
+
+def test_closing_an_unsettled_case_cannot_bypass_freeze(desk, session):
+    desk.open(session, "x", "x", request_id="R24")
+    desk.claim("H1", "S01")
+    with pytest.raises(DeskError, match="đối soát"):
+        desk.resolve("H1", "S01")
+    assert desk.unsettled_request(session.customer_id) == "R24"

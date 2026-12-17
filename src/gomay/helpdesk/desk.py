@@ -249,6 +249,9 @@ class StaffDesk:
     def resolve(self, case_id: str, staff: str) -> Case:
         with self._write() as db:
             self._owned(db, case_id, staff)
+            if self._get(db, case_id).details.get("request_id"):
+                raise DeskError("Cần đối soát giao dịch trước khi đóng ca.")
+
             db.execute("UPDATE cases SET status='RESOLVED' WHERE id=?", (_number(case_id),))
             return self._get(db, case_id)
 
