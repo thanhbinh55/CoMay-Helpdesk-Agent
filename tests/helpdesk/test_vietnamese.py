@@ -54,3 +54,14 @@ def test_informal_policy_query_cannot_be_upgraded_to_a_write(tmp_path, session, 
     app.graph.run_turn(session, text)
     assert not app.agent.pending()
     assert not app.shop.snapshot()["operations"]
+
+
+def test_cancellation_for_another_order_cannot_remove_current_request(tmp_path, session):
+    from gomay.models.scripted import say
+
+    from .scripts import REFUND, plan, returns
+
+    app = app_at(tmp_path, *returns(), plan(), say("Mình chưa xác định được phiếu."))
+    request = app.graph.run_turn(session, REFUND)
+    app.graph.run_turn(session, "Hủy yêu cầu của GM1026")
+    assert [p.request_id for p in app.agent.pending()] == [request.request_id]

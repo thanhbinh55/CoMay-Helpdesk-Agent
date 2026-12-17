@@ -107,6 +107,13 @@ class Cancellation(Plugin):
         waiting = pending_approvals(run.session)
         if not waiting:
             return None
+        # An unrelated question or a request about a different order cannot withdraw this one.
+        targets = find_order_ids(text)
+        if targets and any(p.request.arguments.get("order_id") not in targets for p in waiting):
+            run.context["waiting_approval"] = [
+                f"{p.request.request_id} · {p.request.summary}" for p in waiting
+            ]
+            return None
         if not wants_cancel(text) and not requested_writes(text):
             run.context["waiting_approval"] = [
                 f"{p.request.request_id} · {p.request.summary}" for p in waiting
