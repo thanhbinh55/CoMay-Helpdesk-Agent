@@ -492,7 +492,28 @@ def inbox(args) -> int:
 def sessions(args) -> int:
     from gomay.harness.session import SessionStore
 
-    for s in SessionStore(args.home / "threads").list():
+    threads = SessionStore(args.home / "threads").list()
+    if args.customer:
+        from .agent import thread_key
+
+        prefix = (
+            thread_key(
+                Session(
+                    customer_id=args.customer,
+                    thread_id="filter",
+                    run_id="list",
+                    as_of=datetime.now(LOCAL_TIME),
+                )
+            ).split(".")[0]
+            + "."
+        )
+        threads = [s for s in threads if s.thread_id.startswith(prefix)]
+    if args.usage:
+        print(
+            f"{len(threads)} hội thoại · {sum(s.turns for s in threads)} lượt · {sum(s.usage.total_tokens for s in threads)} token · {sum(s.usage.cost_usd for s in threads):.6f} USD"
+        )
+        return 0
+    for s in threads:
         print(f"{s.thread_id:24} {s.turns:3} lượt  ${s.usage.cost_usd:.4f}  {s.title}")
     return 0
 
@@ -684,7 +705,11 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--thread", default="T1")
     command.add_argument("--mark-read", action="store_true", help="Đánh dấu các tin đã xem")
 
-    add("sessions", sessions, "Liệt kê hội thoại")
+    command = add("sessions", sessions, "Liệt kê hội thoại")
+    command.add_argument("--customer", help="Chỉ lấy phiên của khách này")
+    command.add_argument(
+        "--usage", action="store_true", help="Tổng hợp chi phí, không hiện nội dung"
+    )
     add("trace", trace, "Xem lại từng bước").add_argument("thread_file", help="Ví dụ C01.T1")
     command = add("search", search, "Tìm trong tài liệu, không cần model")
     command.add_argument("query")
