@@ -63,3 +63,15 @@ def test_transfer_cuts_off_previous_owner_without_enabling_bot(desk, session):
         desk.reply("H1", "S01", "Tin cũ")
     desk.reply("H1", "M01", "Đã nhận")
     assert desk.unread(session) == [("M01", "Đã nhận")]
+
+
+def test_internal_notes_are_redacted_and_follow_owner_only(desk, session):
+    desk.open(session, "x", "Yêu cầu")
+    desk.claim("H1", "S01")
+    desk.add_note("H1", "S01", "Chờ kiểm tra 0901234567")
+    desk.transfer("H1", "S01", "M01")
+    with pytest.raises(DeskError):
+        desk.notes("H1", "S01")
+    (note,) = desk.notes("H1", "M01")
+    assert note["staff"] == "S01" and "0901234567" not in note["body"]
+    assert not desk.unread(session) and desk.current(session).summary == "Yêu cầu"

@@ -278,6 +278,13 @@ def staff(args) -> int:
             print(f"[{turn.status}] Gửi khách: {turn.message}")
         elif args.action == "claim":
             print(f"{args.actor} nhận ca {desk.claim(args.target, args.actor).case_id}.")
+        elif args.action == "note":
+            desk.add_note(args.target, args.actor, " ".join(args.text))
+            print("Đã lưu ghi chú nội bộ.")
+        elif args.action == "notes":
+            for row in desk.notes(args.target, args.actor):
+                print(f"{row['created_at']} UTC · {row['staff']} · {row['body']}")
+
         elif args.action == "transfer":
             if len(args.text) != 1:
                 raise DeskError("Cần một mã nhân viên nhận ca.")
@@ -453,6 +460,8 @@ def parser() -> argparse.ArgumentParser:
             "claim",
             "release",
             "transfer",
+            "note",
+            "notes",
             "reply",
             "resolve",
             "brief",

@@ -63,6 +63,10 @@ class StaffDesk:
                     seen INTEGER NOT NULL DEFAULT 0)"""
             )
 
+            db.execute("""CREATE TABLE IF NOT EXISTS notes(
+                id INTEGER PRIMARY KEY, case_id INTEGER REFERENCES cases(id),staff TEXT,body TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
         source = (
@@ -146,6 +150,28 @@ class StaffDesk:
             if not changed:
                 raise DeskError(f"Ca {case_id} không còn chờ người nhận.")
             return self._get(db, case_id)
+
+    def add_note(self, case_id: str, staff: str, body: str) -> None:
+        body = redact(body.strip())
+        if not body or len(body) > 2000 or any(ord(c) < 32 and c not in "\t\n" for c in body):
+            raise DeskError("Ghi chú cần từ 1 đến 2.000 ký tự hợp lệ.")
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            db.execute(
+                "INSERT INTO notes(case_id,staff,body) VALUES (?,?,?)",
+                (_number(case_id), staff, body),
+            )
+
+    def notes(self, case_id: str, staff: str) -> list[dict]:
+        with self._write() as db:
+            self._owned(db, case_id, staff)
+            return [
+                dict(r)
+                for r in db.execute(
+                    "SELECT staff,body,created_at FROM notes WHERE case_id=? ORDER BY id",
+                    (_number(case_id),),
+                )
+            ]
 
     def transfer(self, case_id: str, staff: str, recipient: str) -> Case:
         """Change ownership in one transaction, without reopening the case."""
