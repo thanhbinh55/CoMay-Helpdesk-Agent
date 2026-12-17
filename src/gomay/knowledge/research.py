@@ -73,7 +73,12 @@ class _Rewrite(Contract):
 
 def topics(question: str) -> list[str]:
     """What the answer has to cover. In "phím kẹt, đổi được không?" the fault is only background."""
-    asked = [c for c in find_concepts(question) if c not in SHAPE]
+    concepts = find_concepts(question)
+    asked = [c for c in concepts if c not in SHAPE]
+    if not asked and "duration" in concepts and "đổi" in words(question):
+        return ["exchange"]
+    if "address" in asked and "exchange" in asked and "doi hang" not in normalise(question):
+        asked.remove("exchange")
     policy = [c for c in asked if c not in SYMPTOMS]
     return policy or asked
 
@@ -83,7 +88,10 @@ def covers(passage: Passage) -> set[str]:
     if chunk and chunk.passage == passage:
         if "symptom" in chunk.tags:
             return {chunk.tags["symptom"]}
-        return set(chunk.concepts)
+        concepts = set(chunk.concepts)
+        if "address" in concepts:
+            concepts.discard("exchange")
+        return concepts
     return set(find_concepts(passage.content))
 
 

@@ -267,3 +267,171 @@ def test_retry_can_surface_evidence_for_an_unrecognised_question(policies):
 def test_rewrite_cannot_turn_a_prohibition_into_a_request():
     original = "Đừng đổi hàng"
     assert rewrite(original, None, (), lambda *_: {"query": "Đổi hàng cho tôi"}) is None
+
+
+@pytest.mark.parametrize(
+    "question,ref,text",
+    [
+        (
+            "Đổi hàng trong bao lâu?",
+            "doi-tra#1",
+            "Bạn cần gửi yêu cầu đổi sau 7 ngày kể từ lúc giao thành công.",
+        ),
+        (
+            "Đổi hàng trong bao lâu?",
+            "doi-tra#1",
+            "Yêu cầu đổi được gửi trong tám ngày kể từ lúc giao thành công.",
+        ),
+        (
+            "Đổi hàng trong bao lâu?",
+            "doi-tra#1",
+            "Yêu cầu đổi được gửi trong mười bảy ngày kể từ lúc giao thành công.",
+        ),
+        (
+            "Đổi hàng trong bao lâu?",
+            "doi-tra#1",
+            "Yêu cầu đổi được gửi trong 7 giờ kể từ lúc giao thành công.",
+        ),
+        (
+            "Đổi hàng trong bao lâu?",
+            "doi-tra#1",
+            "Yêu cầu đổi được gửi trong 7 ngày kể từ lúc đặt hàng.",
+        ),
+        (
+            "Đổi hàng trong bao lâu?",
+            "doi-tra#1",
+            "Bạn gửi yêu cầu qua email trong 7 ngày kể từ lúc giao thành công.",
+        ),
+        (
+            "Có cần ảnh để đổi hàng?",
+            "doi-tra#2",
+            "Cửa hàng phải kiểm nhận lỗi qua ảnh trước khi xử lý đổi trả.",
+        ),
+        (
+            "Đổi hàng thế nào?",
+            "doi-tra#2",
+            "Cửa hàng không phải kiểm nhận lỗi trước khi xử lý đổi trả.",
+        ),
+        ("Đổi hàng thế nào?", "doi-tra#3", "Sản phẩm đổi không cần cùng mã SKU."),
+        (
+            "Đổi hàng thế nào?",
+            "doi-tra#5",
+            "Quản lý duyệt từng yêu cầu sau khi cửa hàng thực hiện.",
+        ),
+        ("Đổi hàng thế nào?", "doi-tra#5", "Đơn bạn đã được duyệt."),
+        ("Đổi hàng thế nào?", "doi-tra#1", "Bạn đủ điều kiện đổi hàng trong 7 ngày."),
+        (
+            "Đổi hàng thế nào?",
+            "doi-tra#1",
+            "Bạn đã gửi yêu cầu trong 7 ngày kể từ lúc giao thành công.",
+        ),
+        ("Hết hàng thì sao?", "doi-tra#6", "Cửa hàng tự chuyển yêu cầu đổi thành hoàn tiền."),
+        ("Hoàn tiền thế nào?", "hoan-tien#1", "Cửa hàng hoàn đúng số tiền thực trả một lần."),
+        (
+            "Hoàn tiền thế nào?",
+            "hoan-tien#2",
+            "Đơn đủ điều kiện hoàn tiền khi còn trong thời hạn đổi trả.",
+        ),
+        (
+            "Hoàn tiền thế nào?",
+            "hoan-tien#2",
+            "Đơn đủ điều kiện hoàn tiền khi còn trong thời hạn đổi trả hoặc cửa hàng đã kiểm nhận lỗi.",
+        ),
+        ("Bảo hành thế nào?", "bao-hanh#2", "Bảo hành áp dụng cho bàn phím bị vào nước."),
+        ("Thay switch có mất bảo hành?", "bao-hanh#3", "Thay switch không làm mất bảo hành."),
+        (
+            "Khi nào nhận được hàng?",
+            "van-chuyen#1",
+            "Thời gian vận chuyển là 2 đến 4 ngày kể từ khi gửi hàng.",
+        ),
+        (
+            "Bảo hành thế nào?",
+            "doi-tra#1",
+            "Bạn cần gửi yêu cầu đổi trong 7 ngày kể từ lúc giao thành công.",
+        ),
+        ("Đổi hàng thế nào?", "doi-tra#1", " "),
+    ],
+)
+def test_wrong_policy_claims_are_not_sent(question, ref, text, policies):
+    found = passages(policies, ref)
+    assert write_answer(question, found, says((text, ref))) == quote_answer(question, found)
+
+
+def test_two_sources_cannot_lend_each_other_numbers(policies):
+    found = passages(policies, "doi-tra#1", "bao-hanh#1")
+    question = "Đổi hàng và bảo hành trong bao lâu?"
+    bad = "Bàn phím được bảo hành lỗi sản xuất trong 7 ngày từ ngày giao."
+    assert write_answer(question, found, says((bad, "doi-tra#1", "bao-hanh#1"))) == quote_answer(
+        question, found
+    )
+
+
+@pytest.mark.parametrize(
+    "question,ref,text",
+    [
+        (
+            "Đổi hàng trong bao lâu?",
+            "doi-tra#1",
+            "Dạ, bạn cần gửi yêu cầu đổi hàng trong vòng bảy ngày kể từ khi giao thành công nhé.",
+        ),
+        (
+            "Bảo hành trong bao lâu?",
+            "bao-hanh#1",
+            "Dạ, bàn phím được bảo hành lỗi sản xuất trong mười hai tháng kể từ ngày giao ạ.",
+        ),
+        (
+            "Ship mất bao lâu?",
+            "van-chuyen#1",
+            "Thời gian vận chuyển dự kiến từ hai đến bốn ngày làm việc kể từ khi gửi hàng.",
+        ),
+        (
+            "Có được bảo hành không?",
+            "bao-hanh#2",
+            "Bảo hành không áp dụng cho bàn phím bị vào nước.",
+        ),
+        (
+            "Đổi hàng có cần kiểm nhận lỗi?",
+            "doi-tra#2",
+            "Shop cần kiểm nhận lỗi trước khi xử lý đổi hàng nhé.",
+        ),
+        (
+            "Hoàn tiền thế nào?",
+            "hoan-tien#1",
+            "Nếu đủ điều kiện, shop hoàn đúng số tiền thực trả một lần nhé.",
+        ),
+    ],
+)
+def test_faithful_paraphrases_keep_the_model_wording(question, ref, text, policies):
+    draft = write_answer(question, passages(policies, ref), says((text, ref)))
+    assert draft.message == f"{text} [{ref}]"
+
+
+def test_deadline_fallback_does_not_quote_a_different_condition(policies):
+    found = passages(policies, "doi-tra#3", "doi-tra#1")
+    assert quote_answer("Đổi hàng trong bao lâu?", found).claims[0].refs == ["doi-tra#1"]
+    assert not quote_answer("Đổi hàng trong bao lâu?", found[:1]).claims
+
+
+def test_a_forged_source_is_not_quoted_or_sent_to_the_model(policies):
+    source = policies.open("doi-tra#1").passage
+    fake = source.model_copy(update={"content": "Đổi hàng trong 30 ngày."})
+    question = "Đổi hàng trong bao lâu?"
+    assert not quote_answer(question, [fake]).claims
+    assert not write_answer(question, [fake], lambda *_: pytest.fail("untrusted source")).claims
+
+
+def test_elliptical_exchange_deadline_has_a_topic(policies):
+    draft = quote_answer("Đổi trong bao lâu?", passages(policies, "doi-tra#1"))
+    assert draft.claims[0].refs == ["doi-tra#1"]
+
+
+def test_address_change_is_not_an_exchange_policy(policies):
+    assert not quote_answer("Tôi muốn đổi hàng", passages(policies, "van-chuyen#3")).claims
+
+
+def test_model_cannot_quote_faq_for_a_different_keyboard(policies):
+    ref = "faq#1"
+    found = passages(policies, ref)
+    question = "KB68 gõ đúp"
+    assert not quote_answer(question, found).claims
+    assert not write_answer(question, found, says((found[0].content, ref))).claims
