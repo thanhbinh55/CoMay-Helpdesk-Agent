@@ -33,3 +33,15 @@ def test_existing_trace_never_mixed_into_a_new_run(no_model, tmp_path):
     previous.write_text("prior audit")
     assert cli.main(["eval", "--out", str(tmp_path)]) == 2
     assert previous.read_text() == "prior audit"
+
+
+def test_model_setup_failure_leaves_output_reusable(monkeypatch, tmp_path):
+    from gomay.models.config import ConfigError
+
+    def missing():
+        raise ConfigError("chưa cấu hình")
+
+    monkeypatch.setattr(cli, "model_from_env", missing)
+    target = tmp_path / "trial"
+    assert cli.main(["eval", "--out", str(target)]) == 2
+    assert not target.exists()
