@@ -470,6 +470,25 @@ def staff(args) -> int:
 # --- developers ---
 
 
+def inbox(args) -> int:
+    """Read staff messages for a single customer and thread without a model."""
+    from .desk import StaffDesk
+
+    session = Session(
+        run_id="inbox",
+        thread_id=args.thread,
+        customer_id=args.customer,
+        as_of=args.as_of or datetime.now(LOCAL_TIME),
+    )
+    desk = StaffDesk(args.home / "desk.db")
+    messages = desk.unread(session, mark_seen=args.mark_read)
+    for staff, text in messages:
+        print(f"{staff} · {text}")
+    if not messages:
+        print("Không có tin nhắn mới.")
+    return 0
+
+
 def sessions(args) -> int:
     from gomay.harness.session import SessionStore
 
@@ -660,6 +679,11 @@ def parser() -> argparse.ArgumentParser:
     )
     command.add_argument("--steps", action="store_true")
     command.add_argument("--offline", action="store_true")
+    command = add("inbox", inbox, "Xem tin nhắn nhân viên chưa đọc")
+    command.add_argument("--customer", required=True)
+    command.add_argument("--thread", default="T1")
+    command.add_argument("--mark-read", action="store_true", help="Đánh dấu các tin đã xem")
+
     add("sessions", sessions, "Liệt kê hội thoại")
     add("trace", trace, "Xem lại từng bước").add_argument("thread_file", help="Ví dụ C01.T1")
     command = add("search", search, "Tìm trong tài liệu, không cần model")

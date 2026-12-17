@@ -301,7 +301,7 @@ class StaffDesk:
             db.execute("UPDATE cases SET status='RESOLVED' WHERE id=?", (_number(case_id),))
             return self._get(db, case_id)
 
-    def unread(self, session: Session) -> list[tuple[str, str]]:
+    def unread(self, session: Session, *, mark_seen: bool = True) -> list[tuple[str, str]]:
         """Staff messages the customer has not seen yet, marked as seen."""
         with self._write() as db:
             rows = db.execute(
@@ -309,7 +309,8 @@ class StaffDesk:
                    WHERE c.customer_id=? AND c.thread_id=? AND r.seen=0 ORDER BY r.id""",
                 (session.customer_id, session.thread_id),
             ).fetchall()
-            db.executemany("UPDATE replies SET seen=1 WHERE id=?", [(r["id"],) for r in rows])
+            if mark_seen:
+                db.executemany("UPDATE replies SET seen=1 WHERE id=?", [(r["id"],) for r in rows])
             return [(r["staff"], r["text"]) for r in rows]
 
     @staticmethod
