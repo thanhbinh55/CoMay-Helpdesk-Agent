@@ -85,3 +85,15 @@ def test_memory_shows_usable_keys_and_omits_expired_preferences(tmp_path, sessio
     later = session.model_copy(update={"as_of": session.as_of + timedelta(days=900)})
     _command(app, later, "/memory")
     assert "switch_pref" not in capsys.readouterr().out
+
+
+def test_forget_all_needs_confirmation_and_is_customer_scoped(tmp_path, session):
+    app = app_at(tmp_path)
+    other = session.model_copy(update={"customer_id": "C02"})
+    for person in (session, other):
+        app.agent.memory.observe(person, "Nhớ giúp mình thích switch êm", 1)
+    _command(app, session, "/forget-all")
+    assert app.agent.memory.current(session)
+    _command(app, session, "/forget-all CONFIRM")
+    assert not app.agent.memory.current(session)
+    assert app.agent.memory.current(other)

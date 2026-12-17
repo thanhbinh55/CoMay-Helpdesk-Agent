@@ -318,6 +318,17 @@ class MemoryStore:
                     result.refused.append(Refusal(key, exc.code))
         return result
 
+    def forget_all(self, session: Session) -> int:
+        """Deactivate the customer's known preferences atomically, preserving the audit history."""
+        if self._memory is None and not self.path.exists():
+            return 0
+        with self._connection(write=True) as db:
+            date = _today(session).isoformat()
+            return db.execute(
+                "UPDATE facts SET active=0,forgotten_on=? WHERE customer_id=? AND active=1 AND date<=?",
+                (date, session.customer_id, date),
+            ).rowcount
+
     def current(self, session: Session) -> list[Fact]:
         """Active facts the agent can actually recall at the selected time."""
         return [f for f in self.history(session) if f.active and _fresh(f, _today(session))]
