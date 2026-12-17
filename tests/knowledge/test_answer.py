@@ -507,3 +507,26 @@ def test_model_cannot_drop_one_of_two_answerable_topics(policies):
     question = "Đổi hàng và bảo hành trong bao lâu?"
     reply = says((found[0].content, "doi-tra#1"))
     assert write_answer(question, found, reply) == quote_answer(question, found)
+
+
+def test_unverified_wording_becomes_the_cited_quote(policies):
+    """The words of this question are in no vocabulary, so only the model can tell what it is about."""
+    question = "Cả cụm bên trái tịt ngóm, thử gì cho nhanh?"
+    found = passages(policies, "faq#7", "faq#5")
+    draft = write_answer(question, found, says(("Bạn thử mượn dây khác xem sao.", "faq#7")))
+    assert draft.claims[0].claim == policies.open("faq#7").passage.content
+    assert draft.message.endswith("[faq#7]") and "mượn" not in draft.message
+
+
+def test_quote_on_another_subject_is_not_used(policies):
+    question = "Bảo hành bao lâu?"
+    found = passages(policies, "bao-hanh#1", "doi-tra#1")
+    draft = write_answer(question, found, says(("Bảo hành trong 7 ngày.", "doi-tra#1")))
+    assert "12 tháng" in draft.message and "7 ngày" not in draft.message
+
+
+def test_invented_source_discredits_the_reply(policies):
+    question = "Bảo hành bao lâu?"
+    found = passages(policies, "bao-hanh#1")
+    reply = says(("Bảo hành 12 tháng.", "bao-hanh#1"), ("Có thêm quà tặng.", "qua-tang#1"))
+    assert write_answer(question, found, reply) == quote_answer(question, found)

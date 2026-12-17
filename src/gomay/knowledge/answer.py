@@ -147,19 +147,37 @@ def write_answer(question: str, passages: list[Passage], model_call: ModelCall) 
     if not reply.supported or not reply.sentences:
         return Draft(message=NOT_FOUND, claims=[], call_ids=[])
     sources = {p.chunk_id: p for p in passages}
-    if not all(_grounded(s, question, sources) for s in reply.sentences):
-        return fallback
-    cited = {ref for s in reply.sentences for ref in s.refs}
-    covered = {topic for ref in cited for topic in relevant(question, sources[ref])}
-    if any(relevant(question, p) - covered for p in passages):
+    claims = _claims(reply.sentences, question, sources)
+    covered = {t for c in claims for ref in c.refs for t in relevant(question, sources[ref])}
+    if not claims or any(relevant(question, p) - covered for p in passages):
         return fallback
     return Draft(
-        message=" ".join(
-            s.text.strip() + " " + " ".join(f"[{r}]" for r in s.refs) for s in reply.sentences
-        ),
-        claims=[Claim(claim=s.text.strip(), refs=s.refs) for s in reply.sentences],
+        message=" ".join(f"{c.claim} {' '.join(f'[{r}]' for r in c.refs)}" for c in claims),
+        claims=claims,
         call_ids=[],
     )
+
+
+def _claims(sentences: list[_Sentence], question: str, sources: dict[str, Passage]) -> list[Claim]:
+    """Keep verified wording. Where the wording is not verified, quote the passage it cites instead.
+
+    The model judged that passage relevant and the quote is approved text, so the customer still gets an
+    answer without an unproven sentence.
+    """
+    claims: dict[str, Claim] = {}
+    for sentence in sentences:
+        text = sentence.text.strip()
+        if _grounded(sentence, question, sources):
+            claims[text] = Claim(claim=text, refs=sentence.refs)
+            continue
+        for ref in sentence.refs:
+            if ref not in sources:
+                return []  # An invented source discredits the whole reply.
+            if topics(question) and not relevant(question, sources[ref]):
+                continue  # Right number, wrong subject.
+            quote = sources[ref].content
+            claims.setdefault(quote, Claim(claim=quote, refs=[ref]))
+    return list(claims.values())
 
 
 def _title(passage: Passage) -> str:
