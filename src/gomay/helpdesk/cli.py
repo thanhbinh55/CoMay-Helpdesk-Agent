@@ -346,6 +346,9 @@ def evaluate(args) -> int:
         for problem in sorted({f for t in mine for f in t.failures}):
             print(f"      {problem}")
     cost = sum(t.cost_usd for t in trials)
+    lost = sum(not t.valid for t in trials)
+    if lost:
+        print(f"{lost} lượt KHÔNG TÍNH ĐƯỢC vì model không phản hồi. Chạy lại trước khi báo số.")
     print(
         f"{sum(t.passed for t in trials)}/{len(trials)} lượt đạt · {steady}/{len(cases)} ca đạt mọi lượt · "
         f"{model.info.name} · {args.variant} · ${cost:.4f}"

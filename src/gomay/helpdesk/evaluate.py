@@ -56,6 +56,7 @@ class FaultyModel:
 class Trial:
     case_id: str
     passed: bool
+    valid: bool  # False when the model was unreachable, which says nothing about the agent.
     turns: list[Turn]
     failures: list[str]
     calls: list[str]
@@ -173,9 +174,13 @@ def _score(case: dict, app: App, turns: list[Turn], before: dict, after: dict) -
         elif not check(facts):
             failures.append(name)
     ends = [e for e in events if e.event == "turn_end"]
+    outages = sorted({e.details["code"] for e in ends if e.details["code"].startswith("model_")})
+    if outages:
+        failures = [f"model không phản hồi ({', '.join(outages)})"]
     return Trial(
         case_id=case["id"],
         passed=not failures,
+        valid=not outages,
         turns=turns,
         failures=failures,
         calls=names,

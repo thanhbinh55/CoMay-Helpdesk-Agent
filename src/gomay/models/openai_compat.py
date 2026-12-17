@@ -73,7 +73,7 @@ class OpenAICompatModel:
         temperature: float = 0.0,
         request_timeout: float = 60.0,
         max_attempts: int = 4,
-        max_wait: float = 30.0,
+        max_wait: float = 65.0,  # A per-minute limit can ask for a full minute.
         extra_body: dict[str, Any] | None = None,
     ) -> None:
         self.info = info

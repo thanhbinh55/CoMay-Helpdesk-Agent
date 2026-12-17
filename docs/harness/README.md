@@ -20,6 +20,7 @@ uv run python -m gomay.helpdesk chat --customer C01 --steps
 | Hỏi một câu | `ask --customer C02 "Đơn GM1025 tới đâu rồi?"` |
 | Xem việc chờ duyệt và ca cần người | `staff list --actor M01` |
 | Duyệt, từ chối | `staff approve R24 --actor M01` |
+| Chạy tiếp yêu cầu đã duyệt nhưng bị ngắt | `staff resume R24 --actor M01` |
 | Nhận ca, trả lời khách, đóng ca | `staff claim H1 --actor S01`, `staff reply H1 "..." --actor S01`, `staff resolve H1 --actor S01` |
 | Tóm tắt ca cho nhân viên | `staff brief H1 --actor S01` |
 | Tìm trong tài liệu, không cần model | `search "bàn phím bị vào nước"` |
@@ -92,6 +93,23 @@ Model chỉ quyết định ở ô "Model đề xuất", "Triage" và "reviewer"
 | 0 · Đọc tại máy | `get_order_status`, `check_stock`, `search_policy`, `get_operation`, `support_step`, `load_skill` | Đơn phải thuộc khách của phiên |
 | 2 · Ghi có thể hoàn tác | `create_ticket` | Nhân viên hoặc quản lý duyệt |
 | 3 · Ghi có hậu quả | `apply_return` | Chỉ quản lý duyệt, kiểm lại đơn, hạn, lỗi, tiền và tồn ngay trước khi ghi |
+
+## Ghép với phần của nhóm
+
+Harness nhận mọi phần qua hợp đồng v1, nên thay từng phần được mà không sửa vòng lặp.
+
+| Phần | Cách thay |
+|---|---|
+| Cửa hàng của C | Truyền gateway có `dispatch`, `propose`, `record_decision`, `cancel` và phần đọc đề xuất vào `HelpdeskAgent(shop=...)` |
+| Bộ kiểm của D | `HelpdeskAgent(verifier=verify)`. Bộ kiểm này chạy sau bước kiểm bằng code |
+| Nhật ký của D | Truyền đối tượng có `emit` và `events` vào `HelpdeskAgent(events=...)` |
+
+Đã ghép thử với nhánh `feat/d2-verifier-eval-runner`: không xung đột, một test của nhánh đó trượt. Lý do là `FixtureBackend.search_policy` trong `evals/harness.py` tự xếp hạng tạm và luôn ưu
+tiên đoạn có SKU, nên bỏ sót khi tài liệu nhiều lên. Thay cả thân hàm bằng dòng dưới thì hai bản đều đạt 8/8:
+
+```python
+return self.policies.with_variant(variant).search_policy(query, sku)
+```
 
 ## Nguồn thiết kế
 
