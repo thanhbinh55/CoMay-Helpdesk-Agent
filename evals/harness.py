@@ -831,11 +831,18 @@ class LiveBackend:
         for event in result.events:
             details = {**event.details, "source_run_id": event.run_id, "source_seq": event.seq}
             log.emit(event.model_copy(update={"run_id": run_id, "details": details}))
+        if not result.valid:
+            raise RuntimeError(f"{run_id}: model không phản hồi. Đã lưu trace, đợt đo chưa hợp lệ.")
         return TrialExecution(
             run_id=run_id,
             turns=result.turns,
             events=log.events,
             before_snapshot=result.before,
             after_snapshot=result.after,
-            extra={**result.evidence, "runtime_failures": result.failures},
+            extra={
+                **result.evidence,
+                "runtime_failures": result.failures,
+                "model_calls": result.model_calls,
+                "cost_usd": result.cost_usd,
+            },
         )

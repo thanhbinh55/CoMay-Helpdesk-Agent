@@ -37,6 +37,8 @@ class TrialResult(Contract):
     events_clean: StrictBool
     assertions: list[AssertionResult]
     failures: list[Text]
+    model_calls: int = Field(default=0, ge=0)
+    cost_usd: float = Field(default=0, ge=0, allow_inf_nan=False)
 
 
 class GoldenQueryResult(Contract):
@@ -521,6 +523,8 @@ def score_trial(
             failures.append(f"assertion:{item.name}: {item.detail}")
 
     return TrialResult(
+        model_calls=extra_map.get("model_calls", 0),
+        cost_usd=extra_map.get("cost_usd", 0),
         case_id=case.id,
         category=case.category,
         trial=trial,

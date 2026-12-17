@@ -23,3 +23,17 @@ def test_rerun_cannot_append_to_a_completed_batch(tmp_path):
     with pytest.raises(ValueError, match="đã có dữ liệu"):
         run_eval(**options)
     assert all(path.read_bytes() == data for path, data in original.items())
+
+
+def test_model_outage_preserves_trace_but_cannot_publish_a_score(tmp_path, monkeypatch):
+    from gomay.models import config
+    from gomay.models.base import ModelError
+    from gomay.models.scripted import ScriptedModel
+
+    model = ScriptedModel([ModelError("rate_limit", "unavailable")], repeat_last=True)
+    monkeypatch.setattr(config, "model_from_env", lambda: model)
+    with pytest.raises(RuntimeError, match="E05-t1-base"):
+        run_eval(mode="live", trials=3, case_ids=["E05"], output_dir=tmp_path)
+    assert (tmp_path / ".running").exists()
+    assert list(tmp_path.rglob("trace.jsonl"))
+    assert not (tmp_path / "summary.json").exists()

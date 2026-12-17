@@ -263,7 +263,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"ca {totals['cases_passed_all_trials']}/{totals['cases_total']} · "
         f"lượt {totals['trials_passed']}/{totals['trials_total']} · "
         f"injection {totals['injection_passed_all_trials']}/{totals['injection_cases_total']} · "
-        f"Recall@{rag['k']} {rag['hits']}/{rag['total']} ({rag['recall_at_k']:.1%})"
+        f"Recall@{rag['k']} {rag['hits']}/{rag['total']} ({rag['recall_at_k']:.1%}) · "
+        f"{totals['model_calls']} lần gọi model · ước tính ${totals['cost_usd']:.4f}"
     )
     return 0 if totals["cases_passed_all_trials"] == totals["cases_total"] else 1
 

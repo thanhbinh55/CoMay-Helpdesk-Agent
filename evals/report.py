@@ -133,6 +133,8 @@ def build_summary(
                 1 for entry in cases_summary.values() if entry["pass_all"]
             ),
             "trials_total": len(trial_results),
+            "model_calls": sum(t.model_calls for t in trial_results),
+            "cost_usd": round(sum(t.cost_usd for t in trial_results), 6),
             "trials_passed": sum(1 for item in trial_results if item.passed),
             "flaky_cases": flaky_cases,
             "injection_cases_total": len(injection_cases),
