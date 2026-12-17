@@ -10,7 +10,7 @@
 
   Trong `events.py`, ghi trace và audit JSONL theo run, số thứ tự và call_id. Tạo fixture theo cấu trúc Event v1 để kiểm lời gọi lỗi, lời gọi bị chặn và lọc bí mật, số điện thoại. Khi A2 tích hợp, nhận sự kiện tool từ C và sự kiện graph từ A. Xác nhận đầu vào, kỳ vọng 10 ca với A/B/C.
 
-- [ ] **D2** · `todo` · Kiểm câu trả lời và dựng runner (F5, F6)
+- [ ] **D2** · `doing` · Kiểm câu trả lời và dựng runner (F5, F6)
 
   **Thứ tự** · Dùng audit D1 để dựng runner với fixture. Để chạy tích hợp E01–E05, cần CLI và luồng đọc của A2 cùng ticket của C2. E04 ở bước này dùng quyết định mẫu.
 
