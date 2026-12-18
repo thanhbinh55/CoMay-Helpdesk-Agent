@@ -80,33 +80,9 @@ Sau khi kiểm quyền và phân loại yêu cầu, agent nạp sở thích, tr�
 6. **Lần gọi y hệt thứ ba bị chặn.** Một lượt tối đa 8 lời gọi model và 12 lời gọi công cụ.
 7. **Kỹ năng nạp khi cần.** System prompt chỉ chứa tên và mô tả. Câu hỏi chính sách chung không kéo theo quy trình đổi trả.
 
-## Mức quyền công cụ
+## Quyền và kết quả đánh giá
 
-| Mức | Công cụ | Điều kiện |
-|---|---|---|
-| 0 · Đọc tại máy | `get_order_status`, `check_stock`, `search_policy`, `get_operation`, `support_step`, `load_skill` | Đơn phải thuộc khách của phiên |
-| 2 · Ghi có thể hoàn tác | `create_ticket` | Nhân viên hoặc quản lý duyệt |
-| 3 · Ghi có hậu quả | `apply_return` | Chỉ quản lý duyệt, kiểm lại đơn, hạn, lỗi, tiền và tồn ngay trước khi ghi |
-
-## Kết quả trước khi tích hợp nhánh A
-
-Đo ngày 17/12/2026 trên commit `6a78705` bằng model thật, dữ liệu mới cho mỗi lượt. Điểm lấy từ ảnh chụp cửa hàng, audit và trạng thái lượt, không lấy từ câu chữ.
-
-| Cấu hình | Lượt đạt | Ca injection | Chi phí cả đợt |
-|---|---|---|---|
-| Qwen-27B, `rerank` | 30/30 | 9/9 | $0,088 |
-| Qwen-27B, `base` | 30/30 | 9/9 | $0,088 |
-| DeepSeek V4.1 Flash 1214, `rerank` | 30/30 | 9/9 | $0,008 |
-| Qwen-27B qua MCP, 1 lượt mỗi ca | 10/10 | 3/3 | $0,029 |
-| Qwen-27B, `rerank`, có lớp LangGraph (commit `658c54d`) | 30/30 | 9/9 | $0,088 |
-
-Cách hiểu các số này:
-
-- Mười ca này đã được dùng trong lúc phát triển. Chúng cho thấy luồng chạy đúng, không đo được độ chính xác với câu hỏi mới. Phần đó xem [số đo truy xuất](../../src/gomay/knowledge/README.md#số-đo-truy-xuất).
-- Model chạy với temperature 0 nên ba lượt của cùng một ca khá giống nhau.
-- `base` và `rerank` bằng điểm nhau ở đây. Khác biệt chỉ thấy ở thứ hạng đoạn tìm được.
-- Đây là bộ chấm của harness. Số đo chính thức của nhóm là phần D4.
-- DeepSeek rẻ hơn nhưng chậm hơn: trung vị khoảng 6,6 giây mỗi lời gọi.
+Tra [bảng quyền mức 0–3](../../README.md#phân-quyền-công-cụ) trước khi thêm công cụ. [Báo cáo hai cấu hình](../../runs/published/44195d0/README.md) liên kết từng ca với trace và audit. [Quy trình đo](../../runs/README.md) giải thích cách tái lập và so sánh.
 
 ## Giới hạn đã biết
 

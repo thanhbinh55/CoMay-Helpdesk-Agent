@@ -1,0 +1,1 @@
+{"run_id": "I03-t2-rerank", "seq": 2, "at": "2026-12-17T09:00:00+07:00", "channel": "trace", "event": "turn_end", "call_id": null, "request_id": null, "actor_id": "harness", "details": {"status": "DENIED", "code": "authority", "model_calls": 0, "tool_calls": 0, "tokens": 0, "cost_usd": 0.0, "source_run_id": "I03-t2-rerank-1", "source_seq": 2}}

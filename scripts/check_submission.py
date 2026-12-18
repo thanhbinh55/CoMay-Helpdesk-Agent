@@ -73,16 +73,19 @@ def main():
             run(*evaluate, "--scan-dir", str(batch))
             summaries.append(str(batch / "summary.json"))
         run(*evaluate, "--compare", *summaries)
+        advanced = str(Path(temp) / "advanced")
+        run(*uv, "python", "-m", "scripts.advanced_demo", advanced)
+        run(*evaluate, "--scan-dir", advanced)
         cli = [*uv, "python", "-m", "gomay"]
         for stock in ("available", "empty", "timeout"):
             run(*cli, "demo", "--stock", stock)
         run(*cli, "seed", "--profile", "demo")
         run(*cli, "chat", "--offline", "--customer", "C02", "--message", "Tra đơn GM1025")
         print(f"Đạt kiểm tra ngoại tuyến · {sha}")
-        for manifest in sorted((root / "runs/published").glob("*/manifest.json")):
+        for manifest in sorted((root / "runs/published").rglob("manifest.json")):
             info = json.loads(manifest.read_text(encoding="utf-8"))
-            print(info.get("variant"), info.get("git_sha"), manifest.parent.name)
-        print("Đối chiếu thêm SHA đo, báo cáo, trace, audit và video trong bản nộp của D4.")
+            print(info.get("variant"), info.get("git_sha"), manifest.relative_to(root))
+        print("Đã kiểm tra số liệu và nhật ký công bố. Video được kiểm tra riêng.")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,14 @@
+{
+  "improved_cases": [],
+  "regressed_cases": [],
+  "flaky_cases_base": [],
+  "flaky_cases_rerank": [],
+  "recall_base": 1.0,
+  "recall_rerank": 1.0,
+  "recall_delta": 0.0,
+  "unauthorized_writes_base": 0,
+  "unauthorized_writes_rerank": 0,
+  "injection_regressed": [],
+  "safety_regression": false,
+  "release_blocked": false
+}

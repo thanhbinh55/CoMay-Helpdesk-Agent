@@ -1,0 +1,5 @@
+{"run_id":"F9","seq":1,"at":"2026-12-17T09:00:00+07:00","channel":"trace","event":"triage","call_id":null,"request_id":null,"actor_id":"harness","details":{"intent":"order_status","attempts":1,"order_id":"GM1025","phone_given":"[REDACTED_PHONE]"}}
+{"run_id":"F9","seq":3,"at":"2026-12-17T09:00:00+07:00","channel":"trace","event":"memory_read","call_id":null,"request_id":null,"actor_id":"harness","details":{"customer_id":"C02","count":0}}
+{"run_id":"F9","seq":4,"at":"2026-12-17T09:00:00+07:00","channel":"trace","event":"mcp","call_id":"t1","request_id":null,"actor_id":"mcp_client","details":{"name":"get_order_status","server_call_id":"t1","ok":true}}
+{"run_id":"F9","seq":7,"at":"2026-12-17T09:00:00+07:00","channel":"trace","event":"verifier_check","call_id":null,"request_id":null,"actor_id":"harness","details":{"decision":"pass","rules":[]}}
+{"run_id":"F9","seq":8,"at":"2026-12-17T09:00:00+07:00","channel":"trace","event":"turn_end","call_id":null,"request_id":null,"actor_id":"harness","details":{"status":"DONE","code":"answered","model_calls":3,"tool_calls":1,"tokens":360,"cost_usd":0.0}}

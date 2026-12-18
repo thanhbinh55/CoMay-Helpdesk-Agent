@@ -1,0 +1,21 @@
+{
+  "batch_id": "base",
+  "git_sha": "44195d0",
+  "git_dirty": false,
+  "mode": "live",
+  "model_id": "Qwen-27B",
+  "embedding_model_id": "gomay-concepts-v1",
+  "prompt_version": "19308f648c0d930a",
+  "skill_versions": {
+    "returns": "257951bf3a3bbb7d",
+    "support": "ca264e0e80fca04d"
+  },
+  "policy_version": "f7f6cb0f7d74f728",
+  "variant": "base",
+  "as_of": "2026-12-17T09:00:00+07:00",
+  "run_date": "2026-12-18T20:29:08+07:00",
+  "k": 3,
+  "trials_per_case": 3,
+  "tool_mode": "sqlite",
+  "suite_sha256": "688d0df7463fde5160b4ee03e7e96327d05b29f6252ca1f95006bfd2cc34bb57"
+}

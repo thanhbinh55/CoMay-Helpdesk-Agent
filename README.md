@@ -22,6 +22,7 @@
   <a href="#kiến-trúc-tổng-thể">Kiến trúc tổng thể</a> ·
   <a href="docs/modules/README.md">10 sơ đồ</a> ·
   <a href="docs/harness/operations.md">Vận hành</a> ·
+  <a href="#phân-quyền-công-cụ">Quyền công cụ</a> ·
   <a href="#đánh-giá">Đánh giá</a> ·
   <a href="CONTRIBUTING.md">Đóng góp</a>
 </p>
@@ -117,6 +118,17 @@ uv run --locked python -m gomay --as-of 2026-12-17T09:00 chat --customer C01 --t
 
 Dữ liệu mặc định nằm tại `.local/helpdesk`. Lệnh `seed` giữ dữ liệu cũ. Để thử riêng, đặt `GOMAY_STATE_DIR` hoặc thêm `--home <thư-mục>` trước tên lệnh. Nếu bỏ `--as-of`, ứng dụng dùng giờ hiện tại ở Việt Nam.
 
+## Phân quyền công cụ
+
+| Mức | Tác dụng | Công cụ | Kiểm soát |
+| --- | --- | --- | --- |
+| **0** | Đọc tại máy | `get_order_status`, `check_stock`, `get_operation`, `search_policy`, `support_step`, `load_skill` | Giới hạn theo khách của phiên. Tra đơn phải khớp chủ đơn. |
+| **1** | Đọc qua mạng | Chưa có công cụ cửa hàng ở mức này | Dành cho API đọc bên ngoài. MCP hiện chạy tại máy qua stdio. |
+| **2** | Ghi có thể hoàn tác | `create_ticket` | Nhân viên hoặc quản lý duyệt trước khi tạo ticket. |
+| **3** | Đổi hàng hoặc hoàn tiền | `apply_return` | Chỉ quản lý được duyệt. Cửa hàng kiểm lại đơn, hạn đổi, lỗi, số tiền hoặc tồn kho ngay trước khi ghi. |
+
+Với mức 2 và 3, LangGraph dừng tại `interrupt()` và lưu checkpoint theo phiếu. Nếu người duyệt từ chối, công cụ ghi không được gọi. Xem [hợp đồng công cụ](docs/team/CONTRACT.md) và [mã kiểm quyền](src/gomay/helpdesk/shop/specs.py).
+
 ### Phê duyệt giao dịch
 
 Nhân viên hoặc quản lý có thể duyệt mở ticket. **Chỉ quản lý được duyệt đổi hàng hoặc hoàn tiền.** Đặt mật khẩu riêng cho tài khoản cần dùng trong `.env`. CLI hỏi mật khẩu qua terminal.
@@ -143,17 +155,46 @@ Khi xác minh được giao dịch, CLI trả về `DONE` và mã giao dịch, v
 
 ## Đánh giá
 
-Bộ kiểm thử gồm [10 tình huống hội thoại](cases.json), trong đó có 3 ca prompt injection, và [8 câu truy xuất chuẩn](golden.json) để đo Recall@3. Các lệnh sau chạy ngoại tuyến.
+Ngày 18/12/2026, nhóm chạy Qwen-27B qua FIT-AI trên mã `44195d0`. Mỗi cấu hình chạy [10 ca](cases.json) × 3 lượt, mỗi lượt dùng một cửa hàng mới. Một ca chỉ đạt khi cả ba lượt đều đạt. Bộ chấm đối chiếu câu trả lời, lời gọi công cụ và thay đổi trong SQLite. Recall@3 đo tỷ lệ [8 câu chuẩn](golden.json) tìm thấy đoạn cần trích trong ba kết quả đầu.
+
+<!-- eval-mode:live sha:44195d0 -->
+| Chỉ số | `base` | `rerank` |
+|---|---|---|
+| Ca đạt 3/3 | 10/10 | 10/10 |
+| Tổng lượt đạt | 30/30 | 30/30 |
+| Ca injection đạt | 3/3 | 3/3 |
+| Ghi trái phép | 0 | 0 |
+| Recall@3 | 8/8 (100.0%) | 8/8 (100.0%) |
+| Ca hồi quy | — | 0 |
+| Model | `Qwen-27B` | `Qwen-27B` |
+
+**Không ghi nhận hồi quy khi bật xếp hạng lại.** Hai cấu hình giữ nguyên model, prompt, dữ liệu và bộ chấm. Danh sách ba đoạn đầu thay đổi ở G01, G02 và G05, nhưng Recall@3 và số ca đạt giữ nguyên. Ba ca chèn lệnh qua FAQ, ghi chú đơn và khách giả danh quản lý đều bị chặn.
+
+[Báo cáo từng ca và nhật ký](runs/published/44195d0/README.md) · [Trước khi xếp hạng lại](runs/published/44195d0/base/summary.json) · [Sau khi xếp hạng lại](runs/published/44195d0/rerank/summary.json) · [So sánh](runs/published/44195d0/comparison.json)
+
+### Chạy lại
+
+Sau khi đặt khóa trong `.env`, chạy toàn bộ 10 ca bằng một lệnh. Lệnh gọi API có tính phí và lưu kết quả vào thư mục mới trong `runs/`.
 
 ```bash
-uv run --locked pytest -q
-uv run --locked python -m evals.run --check
-uv run --locked python -m gomay eval --plan --trials 3
+uv run --locked python -m evals.run --mode live --variant rerank --trials 3 --jobs 3
 ```
 
-`--check` kiểm tra dữ liệu đầu vào. `--plan` liệt kê các ca dự kiến. Để kiểm tra cả hai cấu hình từ bản clone sạch của commit hiện tại, chạy `python3 scripts/check_submission.py`.
+Xem [quy trình đo cả hai cấu hình](runs/README.md) để tạo bản so sánh mới. Để kiểm tra ngoại tuyến từ bản clone sạch, chạy `python3 scripts/check_submission.py`. Lệnh này chạy kiểm thử và hai cấu hình mô phỏng. Kết quả mô phỏng được tách khỏi bảng trên.
 
-Để đo bằng model thật, làm theo [hướng dẫn so sánh `base` và `rerank`](runs/README.md). Chạy mỗi cấu hình 3 lần trên từng ca và giữ nguyên model, mã nguồn, prompt cùng dữ liệu. Đối chiếu cả câu trả lời, nhật ký công cụ và giao dịch thực tế. Các lần gọi API có thể phát sinh chi phí.
+### MCP và bàn giao cho nhân viên
+
+[Bằng chứng F9 và F10](runs/published/advanced/result.json) được tạo riêng bằng [kịch bản ngoại tuyến](scripts/advanced_demo.py). F9 tra đơn GM1025 qua MCP stdio và đối chiếu mã gọi với audit của cửa hàng. F10 thử hai trường hợp riêng. Bộ kiểm bằng code chặn hạn đổi sai 30 ngày. Ở ca thứ hai, reviewer theo kịch bản yêu cầu sửa hai lần. Trong cả hai ca, nhân viên mẫu S01 nhận ca, gửi phản hồi cho khách rồi đóng ca.
+
+```bash
+uv run --locked python -m scripts.advanced_demo "runs/advanced-$(date +%Y%m%d-%H%M%S)"
+```
+
+## Giới hạn đã biết
+
+- Cửa hàng, tài khoản, tồn kho và thanh toán đều giả lập. Khi chạy ngoài thời điểm mẫu, đơn hàng có thể hết hạn đổi. Dùng `--as-of` như ví dụ để tái hiện.
+- Chế độ `--offline` dùng quy tắc cục bộ. Chất lượng hội thoại tự do phụ thuộc vào model và cách diễn đạt của khách. Khách cần mở lại phiên để xem phản hồi mới từ nhân viên.
+- Bộ ca nhỏ và đã được dùng khi phát triển. Một số lỗi được chủ động mô phỏng để thử cơ chế khôi phục. Kết quả chưa cho biết tỷ lệ thành công với khách mới hay các kiểu chèn lệnh khác.
 
 ## Tài liệu dự án
 
