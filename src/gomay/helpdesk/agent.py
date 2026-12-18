@@ -22,7 +22,7 @@ from gomay.harness.context import ContextManager
 from gomay.harness.guards import Budget, LoopGuard
 from gomay.harness.loop import AgentLoop, RunResult, pending_approvals
 from gomay.harness.permission import Outcome, defer
-from gomay.harness.plugin import Plugin, RunState, Stop, StopReason
+from gomay.harness.plugin import CallRecord, Plugin, RunState, Stop, StopReason
 from gomay.harness.privacy import log_id, redact
 from gomay.harness.session import Observer, SessionStore
 from gomay.harness.session import Session as Thread
@@ -161,6 +161,24 @@ class Cancellation(Plugin):
 
 class LoopTrace(Plugin):
     """Copy the decisions of the loop into the contract trace."""
+
+    def after_tool(self, run: RunState, record: CallRecord) -> None:
+        # One record per agent call, including local tools, refusals and deferred
+        # requests. Only the shop emits "tool" events proving an actual operation.
+        names = {schema["function"]["name"] for schema in run.tool_schemas}
+        payload = record.result.payload
+        waiting = payload.get("status") == "waiting_approval"
+        run.host.trace(
+            "agent_tool",
+            channel="audit",
+            call_id=record.call_id or None,
+            name=record.name if record.name in names else "unknown",
+            step=record.step,
+            ok=not record.result.is_error,
+            error=payload.get("error"),
+            status="waiting_approval" if waiting else "error" if record.result.is_error else "ok",
+            request_id=payload.get("request_id") if waiting else None,
+        )
 
     def on_finish(self, run: RunState, stop: Stop, answer: str) -> None:
         host: Host = run.host

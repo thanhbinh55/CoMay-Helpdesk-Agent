@@ -76,6 +76,7 @@ class Reviewer:
             run.session.append("plugin.review", ok=False, error=error.kind)
             host.trace("review_skipped", error=error.kind)
             return []
+        host.trace("review", decision=verdict.decision, failure_count=len(verdict.failures))
         return verdict_failures(verdict)
 
 

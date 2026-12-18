@@ -41,6 +41,14 @@ class EventSink:
                 last = self._last(run_id) if folder else self._seq[run_id]
                 event = event.model_copy(update={"seq": last + 1})
                 if folder:
+                    # Create both channels even on turns with no tool call. Never touch
+                    # an existing file through a symlink or change its timestamps.
+                    if last == 0:
+                        for channel in ("trace", "audit"):
+                            try:
+                                (folder / f"{channel}.jsonl").touch(mode=0o600, exist_ok=False)
+                            except FileExistsError:
+                                pass
                     path = folder / f"{event.channel}.jsonl"
                     fd = os.open(
                         path,
