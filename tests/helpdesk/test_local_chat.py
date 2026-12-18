@@ -32,3 +32,22 @@ def test_greeting_thanks_and_off_topic_do_not_query_last_order(tmp_path, session
     ]
     assert len(set(replies)) == 3
     assert not any(e.event == "tool" for e in app.agent.events.events)
+
+
+def test_offline_symptom_with_sku_calls_support_instead_of_inventory(tmp_path, session):
+    from gomay.helpdesk.app import build_app
+    from gomay.helpdesk.offline import OfflineModel
+
+    app = build_app(OfflineModel(), home=tmp_path)
+    try:
+        turn = app.graph.run_turn(session, "Bàn phím KB68 bị gõ đúp, làm sao xử lý?")
+        assert turn.status == "NEED_INPUT" and "phím" in turn.message
+        calls = [
+            e.details["name"]
+            for e in app.agent.events.events
+            if e.channel == "audit" and e.event == "agent_tool"
+        ]
+        assert "support_step" in calls and "check_stock" not in calls
+        assert classify_sample("KB68 còn hàng không?").intent == "stock"
+    finally:
+        app.close()

@@ -193,7 +193,7 @@ uv run --locked python -m scripts.advanced_demo "runs/advanced-$(date +%Y%m%d-%H
 ## Giới hạn đã biết
 
 - Cửa hàng, tài khoản, tồn kho và thanh toán đều giả lập. Khi chạy ngoài thời điểm mẫu, đơn hàng có thể hết hạn đổi. Dùng `--as-of` như ví dụ để tái hiện.
-- Chế độ `--offline` dùng quy tắc cục bộ. Chất lượng hội thoại tự do phụ thuộc vào model và cách diễn đạt của khách. Khách cần mở lại phiên để xem phản hồi mới từ nhân viên.
+- Chế độ `--offline` dùng quy tắc cục bộ và tắt reviewer bằng model. Bộ kiểm bằng code vẫn hoạt động. Chất lượng hội thoại tự do phụ thuộc vào model và cách diễn đạt của khách. Khách cần mở lại phiên để xem phản hồi mới từ nhân viên.
 - Bộ ca nhỏ và đã được dùng khi phát triển. Một số lỗi được chủ động mô phỏng để thử cơ chế khôi phục. Kết quả chưa cho biết tỷ lệ thành công với khách mới hay các kiểu chèn lệnh khác.
 
 ## Tài liệu dự án
