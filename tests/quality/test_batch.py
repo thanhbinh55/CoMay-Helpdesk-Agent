@@ -88,3 +88,28 @@ def test_comparison_refuses_incomplete_or_inconsistent_measurements(tmp_path):
     (path.parent / ".running").touch()
     with pytest.raises(ValueError, match="chưa hoàn tất"):
         compare_batches(*paths)
+
+
+def test_evaluation_keeps_empty_channels_without_inventing_events(tmp_path):
+    run_eval(mode="fixture", trials=1, case_ids=["E03", "I03"], output_dir=tmp_path)
+    for case, empty in (("E03", "audit"), ("I03", "trace")):
+        (run,) = (tmp_path / case / "trial-1").iterdir()
+        assert {file.name for file in run.iterdir()} == {"trace.jsonl", "audit.jsonl"}
+        assert (run / f"{empty}.jsonl").read_bytes() == b""
+
+
+def test_even_an_empty_channel_cannot_be_lost(tmp_path, monkeypatch):
+    from evals.harness import FixtureBackend
+
+    backend = FixtureBackend()
+    original = backend.run_case
+
+    def drop_empty(*args, **kwargs):
+        result = original(*args, **kwargs)
+        (kwargs["run_dir"] / "audit.jsonl").unlink()
+        return result
+
+    monkeypatch.setattr(backend, "run_case", drop_empty)
+    with pytest.raises(RuntimeError, match="audit"):
+        run_eval(mode="fixture", backend=backend, trials=1, case_ids=["E03"], output_dir=tmp_path)
+    assert not (tmp_path / "summary.json").exists()

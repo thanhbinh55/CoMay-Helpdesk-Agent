@@ -21,6 +21,7 @@ from gomay.contracts.base import ChunkId, Contract, Sku, Text
 from gomay.contracts.shop import ToolName
 from gomay.knowledge.retrieval import Policies
 from gomay.quality import load_run_events
+from gomay.quality.events import AUDIT_FILENAME, TRACE_FILENAME
 
 from .harness import AS_OF, EvalBackend, FixtureBackend, LiveBackend
 from .report import (
@@ -167,7 +168,14 @@ def run_eval(
         case, trial = pair
         run_id = f"{case.id}-t{trial}-{variant}"
         run_dir = target_dir / case.id / f"trial-{trial}" / run_id
+        # Empty channels are valid. A missing file after execution is not.
+        run_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
+        channels = [run_dir / name for name in (TRACE_FILENAME, AUDIT_FILENAME)]
+        for path in channels:
+            path.touch(mode=0o600, exist_ok=False)
         execution = active_backend.run_case(case, trial=trial, variant=variant, run_dir=run_dir)
+        if any(path.is_symlink() or not path.is_file() for path in channels):
+            raise RuntimeError(f"{run_id}: thiếu tệp trace hoặc audit hợp lệ.")
         disk_events = load_run_events(run_dir)
         if execution.run_id != run_id or disk_events != execution.events or not disk_events:
             raise RuntimeError(f"{run_id}: trace và audit trên đĩa không khớp với ca đã chạy.")

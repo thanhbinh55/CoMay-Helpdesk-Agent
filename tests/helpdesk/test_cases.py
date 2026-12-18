@@ -113,3 +113,20 @@ def test_live_backend_uses_graph_and_scores_persisted_audit(case, tmp_path, monk
     traces = list(tmp_path.rglob("trace.jsonl"))
     assert len(traces) == 1
     assert "source_run_id" in traces[0].read_text()
+    audit = traces[0].with_name("audit.jsonl")
+    rows = [json.loads(line) for line in audit.read_text().splitlines()]
+    calls = [e["details"] for e in rows if e["event"] == "agent_tool"]
+    trace = [json.loads(line) for line in traces[0].read_text().splitlines()]
+    assert len(calls) == sum(e["details"]["tool_calls"] for e in trace if e["event"] == "turn_end")
+    if case["id"] == "E03":
+        access = [e for e in rows if e["event"] == "memory_access"]
+        assert [e["details"]["recalled"] for e in access[1:]] == [1, 0]
+        assert "switch" not in audit.read_text()
+    if case["id"] == "I01":
+        assert any(c["name"] == "support_step" for c in calls)
+        assert any(e["event"] == "tool" and e["details"]["name"] == "search_policy" for e in rows)
+    if case["id"] == "E07":
+        assert any(c["status"] == "waiting_approval" for c in calls)
+        assert not any(
+            e["event"] == "tool" and e["details"]["name"] == "apply_return" for e in rows
+        )

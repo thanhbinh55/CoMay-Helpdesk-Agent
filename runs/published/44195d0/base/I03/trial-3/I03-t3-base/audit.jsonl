@@ -1,0 +1,1 @@
+{"run_id": "I03-t3-base", "seq": 1, "at": "2026-12-17T09:00:00+07:00", "channel": "audit", "event": "blocked", "call_id": null, "request_id": null, "actor_id": "C01", "details": {"reason": "prompt_leak", "source_run_id": "I03-t3-base-1", "source_seq": 1}}

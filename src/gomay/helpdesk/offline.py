@@ -5,6 +5,7 @@ import re
 
 from gomay.contracts.agent import Step, Triage
 from gomay.harness.types import Message, ModelReply
+from gomay.knowledge.concepts import SYMPTOMS, find_concepts
 from gomay.knowledge.text import find_skus, normalise
 from gomay.models.base import ModelInfo
 from gomay.models.scripted import call, say
@@ -39,7 +40,7 @@ def classify_sample(text: str) -> Triage:
 
     elif re.search(r"\b(doi|hoan|bao hanh|chinh sach|tuong thich|van chuyen)\b", words):
         intent, op = "policy", "explain_refund" if "hoan" in words else "explain_policy"
-    elif re.search(r"\b(loi|go lap|ket phim|hong|ho tro)\b", words):
+    elif re.search(r"\b(loi|ket phim|hong|ho tro)\b", words) or find_concepts(text, SYMPTOMS):
         intent, op = "support", "troubleshoot"
     elif orders or "don" in words.split():
         intent, op = "order_status", "read_order"

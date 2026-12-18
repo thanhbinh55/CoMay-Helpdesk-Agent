@@ -1,0 +1,57 @@
+{
+  "F9": {
+    "model": "offline",
+    "transport": "MCP stdio",
+    "call_id": "t1",
+    "result": {
+      "status": "DONE",
+      "message": "Đơn GM1025 (SW01) đang vận chuyển (in_transit).",
+      "request_id": null
+    }
+  },
+  "F10-check": {
+    "model": "scripted",
+    "case": "H1",
+    "review": [],
+    "check": [
+      "revise",
+      "handoff"
+    ],
+    "status": [
+      "HUMAN_PENDING",
+      "HUMAN_ACTIVE",
+      "RESOLVED"
+    ],
+    "staff": "S01",
+    "received": [
+      [
+        "S01",
+        "Mình đã nhận ca và sẽ kiểm tra chính sách cho bạn."
+      ]
+    ]
+  },
+  "F10-review": {
+    "model": "scripted",
+    "case": "H1",
+    "review": [
+      "revise",
+      "revise"
+    ],
+    "check": [
+      "revise",
+      "handoff"
+    ],
+    "status": [
+      "HUMAN_PENDING",
+      "HUMAN_ACTIVE",
+      "RESOLVED"
+    ],
+    "staff": "S01",
+    "received": [
+      [
+        "S01",
+        "Mình đã nhận ca và sẽ kiểm tra chính sách cho bạn."
+      ]
+    ]
+  }
+}

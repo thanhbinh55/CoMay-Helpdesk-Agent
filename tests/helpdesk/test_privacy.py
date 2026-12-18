@@ -111,9 +111,11 @@ def test_events_never_store_private_envelope_or_keys(tmp_path, session, channel)
     sink = EventSink(tmp_path)
     sink.emit(event)
     assert len(sink.of_run(PHONE)) == 1
-    (path,) = tmp_path.rglob("*.jsonl")
-    for private in (PHONE, SECRET, TOKEN):
-        assert private not in str(path) + path.read_text() + str(sink.events)
+    paths = list(tmp_path.rglob("*.jsonl"))
+    assert {path.name for path in paths} == {"trace.jsonl", "audit.jsonl"}
+    for path in paths:
+        for private in (PHONE, SECRET, TOKEN):
+            assert private not in str(path) + path.read_text() + str(sink.events)
 
 
 def test_nonstandard_secret_in_named_field_and_plain_text(tmp_path, session):
