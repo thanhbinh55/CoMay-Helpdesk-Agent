@@ -214,3 +214,25 @@ def test_v1_planner_retries_and_redacts_phone(session, examples):
     assert task.phone == "0000000000" and task.sku is None and seen == ["triage", "triage"]
     with pytest.raises(InvalidPlan):
         classify(session, "Tra đơn", [], [], model=lambda *_: {})
+
+
+def test_customer_phone_in_validated_triage_is_local_only(tmp_path, session, monkeypatch):
+    from gomay.helpdesk.triage import TriagePlugin
+
+    app = app_at(tmp_path, plan("order_status", "read_order", "GM1024"), say("Xin chào"))
+    local = []
+    original = TriagePlugin.on_message
+
+    def capture(self, run, text):
+        result = original(self, run, text)
+        local.append(run.host.triage.model_dump(mode="json"))
+        return result
+
+    monkeypatch.setattr(TriagePlugin, "on_message", capture)
+    try:
+        app.graph.run_turn(session, "Tra đơn GM1024, số 0000000000")
+        assert local[0]["order_id"] == "GM1024" and local[0]["phone"] == "0000000000"
+        assert "0000000000" not in str(app.agent.model.calls)
+        assert all("0000000000" not in file.read_text() for file in tmp_path.rglob("*.jsonl"))
+    finally:
+        app.close()

@@ -133,14 +133,21 @@ class TriagePlugin(Plugin):
                     "sku": triage.sku or previous.sku,
                 }
             )
-        host.triage = triage
+        # Validate the complete local result, but only persist the redacted model view.
+        host.triage = Triage.model_validate({**triage.model_dump(), "phone": host.phone})
         run.session.append(
             "plugin.triage",
             triage=triage.model_dump(mode="json"),
             attempts=attempts,
             phone_given=host.phone is not None,
         )
-        host.trace("triage", intent=triage.intent, attempts=attempts, order_id=triage.order_id)
+        host.trace(
+            "triage",
+            intent=triage.intent,
+            attempts=attempts,
+            order_id=triage.order_id,
+            phone_given=host.triage.phone is not None,
+        )
         facts = triage.model_dump(mode="json", exclude={"phone"}, exclude_none=True)
         run.context.update(today=host.today.isoformat(), **facts)
         return None
