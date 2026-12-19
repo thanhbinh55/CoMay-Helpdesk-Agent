@@ -18,6 +18,7 @@
 </p>
 
 <p align="center">
+  <a href="https://drive.google.com/file/d/1rTnjyomuOtpsi4YOrrSHv6kLnW_8YWAe/view?usp=sharing"><strong>▶ Xem video demo</strong></a> ·
   <a href="#chạy-sau-khi-clone">Chạy thử</a> ·
   <a href="#kiến-trúc-tổng-thể">Kiến trúc tổng thể</a> ·
   <a href="docs/modules/README.md">10 sơ đồ</a> ·
